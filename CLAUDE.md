@@ -110,7 +110,9 @@ The e2e suite raises/resolves problems itself and resets the module config to `{
 
 - Severity is shown **only by badges** (user decision: coloured folders/tiles were too noisy). Badge = Zabbix
   `.problem-icon-link` wrapper + `.problem-icon-list-item.status-*-bg` segments: joined, white text, outer radius.
-  Do not restyle them (no colour/border/gap overrides) so they match Monitoring → Hosts. `data-severity`
+  Do not restyle them (no colour/border/gap overrides) so they match Monitoring → Hosts.
+  Folder badges only on **closed** folders (user decision); tests read folder badges level by level
+  (`closedFolderStats`). `data-severity`
   on folders/tiles keeps the worst severity for tests and future use.
 - Hints: `data-hintbox`, `data-hintbox-static`, `data-hintbox-html|contents`; `hintBox.deleteAll()` on re-render.
 - Settings dialog: `PopUp('hoststree.settings.edit', {}, {dialogueid: 'hoststree-settings'})`; the overlay turns
