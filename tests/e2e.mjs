@@ -782,12 +782,30 @@ async function drag(page, host, target_path) {
 	return message;
 }
 
-async function postMove(page, fields) {
-	return page.evaluate(async fields => {
-		const csrf = document.documentElement.innerHTML.match(/"hoststree\.host\.move":"(\w+)"/)?.[1];
-		const body = new URLSearchParams(fields.csrf === false ? fields.data : {_csrf_token: csrf, ...fields.data});
-		return (await fetch('zabbix.php?action=hoststree.host.move', {method: 'POST', body})).json();
-	}, fields);
+/**
+ * POST to a module action with the page's CSRF token (csrf: false sends none).
+ * data: plain fields; hosts: [{hostid, source}] sent as hosts[i][hostid] / hosts[i][source].
+ */
+async function postAction(page, action, {data = {}, hosts = null, csrf = true}) {
+	return page.evaluate(async ({action, data, hosts, csrf}) => {
+		const token = document.documentElement.innerHTML
+			.match(new RegExp(`"${action.replaceAll('.', '\\.')}":"(\\w+)"`))?.[1];
+		const body = new URLSearchParams(csrf ? {_csrf_token: token, ...data} : data);
+
+		(hosts ?? []).forEach((host, i) => {
+			body.append(`hosts[${i}][hostid]`, host.hostid);
+			body.append(`hosts[${i}][source]`, host.source);
+		});
+
+		return (await fetch(`zabbix.php?action=${action}`, {method: 'POST', body})).json();
+	}, {action, data, hosts, csrf});
+}
+
+/** hoststree.host.move with one host: {hostid, source, target}. */
+async function postMove(page, {data, csrf = true}) {
+	const {hostid, source, target} = data;
+
+	return postAction(page, 'hoststree.host.move', {data: {target}, hosts: [{hostid, source}], csrf});
 }
 
 async function phase3(browser) {
@@ -965,6 +983,344 @@ async function phase3ReadOnly(browser) {
 	reseed();
 }
 
+async function clearMessages(page) {
+	await page.locator('output[class^="msg-"]').evaluateAll(boxes => boxes.forEach(box => box.remove()));
+}
+
+/** Text of the first message box shown after an action, once the following refresh is done. */
+async function nextMessage(page) {
+	await page.waitForSelector('output[class^="msg-"]', {timeout: 10000});
+	await page.waitForFunction(() => !document.querySelector('.hoststree-host.is-moving'));
+	await page.waitForTimeout(700);
+
+	return page.locator('output[class^="msg-"]').first().innerText();
+}
+
+/** Open the menu of a folder with its "⋯" button. */
+async function folderMenu(page, path) {
+	const row = folder(page, path).locator(':scope > .hoststree-row');
+
+	await row.hover();
+	await row.locator('.js-hoststree-folder-menu').click();
+	await page.waitForSelector('.menu-popup');
+	// Zabbix binds the menu's document handlers in a setTimeout: closing it before that leaves a stale handler
+	// that closes the next menu. Users are never that fast.
+	await page.waitForTimeout(150);
+
+	return page.locator('.menu-popup').last();
+}
+
+async function submitDialog(page, label) {
+	await page.locator('.hoststree-dialog .overlay-dialogue-footer button', {hasText: label}).click();
+}
+
+async function phase4(browser) {
+	console.log('\nPhase 4 – multi-select, folders, keyboard, acknowledgement (Admin)');
+
+	reseed();
+	const token = await apiLogin(USERS.admin);
+	const {context, page, errors} = await newSession(browser, USERS.admin);
+	page.on('dialog', dialog => dialog.accept());
+
+	await openTree(page);
+
+	if (await page.locator('.js-hoststree-filter-reset').isEnabled()) {
+		await page.click('.js-hoststree-filter-reset');
+	}
+
+	// Selection.
+	await showOnly(page, 'Milano/LAN/Server', 'Milano/WiFi/AP', 'Roma/LAN');
+	await tileOf(page, 'mi-srv-01').click({position: {x: 3, y: 3}});
+	await tileOf(page, 'mi-srv-02').click({position: {x: 3, y: 3}});
+	check('click on tiles selects them and shows the selection bar',
+		await page.locator('.hoststree-host.is-selected').count() === 2
+			&& (await page.locator('.hoststree-selection-count').innerText()) === '2 hosts selected');
+	await shot(page, 'multi-select');
+
+	await tileOf(page, 'mi-srv-03').locator('.hoststree-host-name').click({modifiers: ['ControlOrMeta']});
+	check('Ctrl/Cmd+click on a host name selects it without opening the host menu',
+		await tileOf(page, 'mi-srv-03').evaluate(el => el.classList.contains('is-selected'))
+			&& await page.locator('.menu-popup:visible').count() === 0);
+
+	await tileOf(page, 'mi-ap-01').click({position: {x: 3, y: 3}});
+	await tileOf(page, 'mi-ap-03').click({position: {x: 3, y: 3}, modifiers: ['Shift']});
+	check('Shift+click selects a range in the same folder',
+		await folder(page, 'Milano/WiFi/AP').locator('.hoststree-host.is-selected').count() === 3);
+
+	await tileOf(page, 'mi-ap-01').click({position: {x: 3, y: 3}});
+	check('clicking a selected tile unselects it',
+		!(await tileOf(page, 'mi-ap-01').evaluate(el => el.classList.contains('is-selected'))));
+
+	await tileOf(page, 'mi-srv-01').locator('.hoststree-host-name').focus();
+	await page.keyboard.press('Escape');
+	check('Escape clears the selection and hides the bar',
+		await page.locator('.hoststree-host.is-selected').count() === 0
+			&& await page.locator('#hoststree-selection').isHidden());
+
+	// Dragging one of the selected tiles moves all of them.
+	await tileOf(page, 'mi-srv-01').click({position: {x: 3, y: 3}});
+	await tileOf(page, 'mi-srv-02').click({position: {x: 3, y: 3}});
+	await clearMessages(page);
+	await tileOf(page, 'mi-srv-01').dragTo(folder(page, 'Roma/LAN/Switch').locator(':scope > .hoststree-row .hoststree-folder-name'));
+	let message = await nextMessage(page);
+	check('dragging a selected tile moves all selected hosts with one request',
+		message.includes('2 hosts moved to "Roma/LAN/Switch".')
+			&& (await hostTags(token, 'mi-srv-01')).includes('tree=Roma/LAN/Switch')
+			&& (await hostTags(token, 'mi-srv-02')).includes('tree=Roma/LAN/Switch'), message);
+	check('selection is cleared after the move and the target folder is shown',
+		await page.locator('.hoststree-host.is-selected').count() === 0
+			&& (await hostNamesIn(page, 'Roma/LAN/Switch')).includes('mi-srv-02'));
+
+	// Keyboard only: Space selects, "Move to…" dialog with a new folder path, Enter submits.
+	await showOnly(page, 'Milano/LAN/Server');
+	await tileOf(page, 'mi-srv-03').locator('.hoststree-host-name').focus();
+	await page.keyboard.press('Space');
+	await tileOf(page, 'mi-srv-04').locator('.hoststree-host-name').focus();
+	await page.keyboard.press('Space');
+	check('Space on a host name selects it (keyboard)',
+		await page.locator('.hoststree-host.is-selected').count() === 2);
+	await page.locator('.js-hoststree-selection-move').focus();
+	await page.keyboard.press('Enter');
+	await page.waitForSelector('.hoststree-dialog #hoststree-move-target');
+	check('"Move to…" dialog lists the selected hosts and suggests existing folders',
+		(await page.locator('.hoststree-dialog-hosts').innerText()) === 'mi-srv-03, mi-srv-04'
+			&& await page.locator('#hoststree-move-target-list option[value="Roma/LAN/Switch"]').count() === 1);
+	await page.keyboard.type('Bologna / Office');
+	await clearMessages(page);
+	await page.keyboard.press('Enter');
+	message = await nextMessage(page);
+	check('keyboard move to a new folder path creates it (path normalized)',
+		message.includes('2 hosts moved to "Bologna/Office".')
+			&& (await hostTags(token, 'mi-srv-04')).includes('tree=Bologna/Office'), message);
+	check('dialog is closed after the move', await page.locator('.hoststree-dialog').count() === 0);
+
+	// "Move to…" Unclassified.
+	await tileOf(page, 'mi-srv-03').locator('.hoststree-host-name').focus();
+	await page.keyboard.press('Space');
+	await page.click('.js-hoststree-selection-move');
+	await page.click('label[for="hoststree-move-destination-unclassified"]');
+	await clearMessages(page);
+	await submitDialog(page, 'Move');
+	message = await nextMessage(page);
+	check('"Move to…" Unclassified removes the folder tag', message.includes('moved to "Unclassified"')
+		&& !(await hostTags(token, 'mi-srv-03')).some(tag => tag.startsWith('tree=')), message);
+
+	// Folder menu.
+	let menu = await folderMenu(page, 'Milano');
+	await shot(page, 'folder-menu');
+	const problems_url = await menu.locator('a', {hasText: 'Problems'}).getAttribute('href');
+	const hosts_url = await menu.locator('a', {hasText: /^Hosts$/}).getAttribute('href');
+	check('folder menu: Problems links to the folder hosts with problems',
+		problems_url.includes('action=problem.view') && problems_url.includes('hostids'), problems_url);
+	check('folder menu: Hosts links to Monitoring → Hosts filtered by the folder tag paths',
+		decodeURIComponent(hosts_url).includes('tags[0][tag]=tree')
+			&& decodeURIComponent(hosts_url).includes('tags[0][value]=Milano')
+			&& decodeURIComponent(hosts_url).includes('evaltype=2'), hosts_url);
+	check('folder menu: Delete is disabled for a folder with hosts',
+		await menu.locator('a', {hasText: 'Delete'}).evaluate(el => el.classList.contains('disabled')));
+	await page.keyboard.press('Escape');
+
+	// Rename with the keyboard: Enter on the menu button, then the dialog.
+	await folder(page, 'Bologna').locator(':scope > .hoststree-row').hover();
+	await folder(page, 'Bologna').locator(':scope > .hoststree-row .js-hoststree-folder-menu').focus();
+	await page.keyboard.press('Enter');
+	await page.locator('.menu-popup a', {hasText: 'Rename'}).click();
+	await page.fill('#hoststree-folder-name', 'Firenze');
+	await clearMessages(page);
+	await page.keyboard.press('Enter');
+	message = await nextMessage(page);
+	check('rename updates the tag of every host in the folder',
+		message.includes('Folder "Bologna" renamed to "Firenze".')
+			&& (await hostTags(token, 'mi-srv-04')).includes('tree=Firenze/Office'), message);
+	check('renamed folder keeps its open state', await folder(page, 'Firenze').evaluate(el => el.classList.contains('is-open')));
+
+	// Drag a folder into another folder.
+	await showOnly(page, 'Firenze');
+	await clearMessages(page);
+	await folder(page, 'Firenze').locator(':scope > .hoststree-row .hoststree-count')
+		.dragTo(folder(page, 'Roma').locator(':scope > .hoststree-row .hoststree-folder-name'));
+	message = await nextMessage(page);
+	check('dragging a folder onto another folder moves it with its hosts',
+		message.includes('Folder "Firenze" moved to "Roma/Firenze".')
+			&& (await hostTags(token, 'mi-srv-04')).includes('tree=Roma/Firenze/Office'), message);
+
+	const requests = [];
+	const on_request = request => request.url().includes('hoststree.folder.move') && requests.push(1);
+	page.on('request', on_request);
+	await showOnly(page, 'Roma/Firenze');
+	await folder(page, 'Roma').locator(':scope > .hoststree-row .hoststree-count')
+		.dragTo(folder(page, 'Roma/Firenze/Office').locator(':scope > .hoststree-row .hoststree-folder-name'));
+	await page.waitForTimeout(800);
+	check('a folder cannot be dropped into its own sub-folder (no request)', requests.length === 0);
+	page.off('request', on_request);
+
+	let response = await postAction(page, 'hoststree.folder.move', {data: {source: 'Roma', target: 'Roma/Firenze/X'}});
+	check('server refuses moving a folder into itself',
+		response.error?.messages?.[0]?.includes('cannot be moved into itself'), JSON.stringify(response));
+	response = await postAction(page, 'hoststree.folder.move', {data: {source: 'Nowhere', target: 'Somewhere'}});
+	check('server refuses moving a folder that does not exist',
+		response.error?.messages?.[0]?.includes('no longer exists'), JSON.stringify(response));
+	response = await postAction(page, 'hoststree.folder.move', {data: {source: '/', target: 'X'}});
+	check('server refuses moving Unclassified', response.error?.messages?.[0] === 'Invalid folder.', JSON.stringify(response));
+	response = await postAction(page, 'hoststree.folder.move', {csrf: false, data: {source: 'Roma', target: 'X'}});
+	check('folder move without CSRF token is rejected', response.error?.title === 'Access denied');
+
+	// Empty folders: created in the profile, become real when hosts are moved in, deletable while empty.
+	await page.click('.js-hoststree-new-folder');
+	await page.fill('#hoststree-folder-name', 'Genova');
+	await clearMessages(page);
+	await submitDialog(page, 'Create');
+	message = await nextMessage(page);
+	check('"New folder" creates an empty folder', message.includes('Folder "Genova" created.')
+		&& await folder(page, 'Genova').evaluate(el => el.classList.contains('is-empty')), message);
+
+	menu = await folderMenu(page, 'Genova');
+	await menu.locator('a', {hasText: 'New subfolder'}).click();
+	await page.fill('#hoststree-folder-name', 'Porto');
+	await clearMessages(page);
+	await submitDialog(page, 'Create');
+	await nextMessage(page);
+	await openTree(page);
+	check('empty folders are kept after reloading the page',
+		await folder(page, 'Genova/Porto').count() === 1);
+
+	await page.click('.js-hoststree-new-folder');
+	await page.fill('#hoststree-folder-name', 'Genova');
+	await submitDialog(page, 'Create');
+	await page.waitForSelector('.hoststree-dialog .msg-bad');
+	check('creating an existing folder is refused inside the dialog',
+		(await page.locator('.hoststree-dialog .msg-bad').innerText()).includes('already exists'));
+	await page.locator('.hoststree-dialog .overlay-dialogue-footer button', {hasText: 'Cancel'}).click();
+
+	await showOnly(page, 'Genova', 'Milano/LAN/Printer');
+	await clearMessages(page);
+	await tileOf(page, 'mi-prn-01').dragTo(folder(page, 'Genova/Porto').locator(':scope > .hoststree-row .hoststree-folder-name'));
+	message = await nextMessage(page);
+	check('moving a host into an empty folder makes it a real folder',
+		message.includes('moved to "Genova/Porto"') && (await hostTags(token, 'mi-prn-01')).includes('tree=Genova/Porto')
+			&& !(await folder(page, 'Genova').evaluate(el => el.classList.contains('is-empty'))), message);
+
+	menu = await folderMenu(page, 'Genova/Porto');
+	await menu.locator('a', {hasText: 'New subfolder'}).click();
+	await page.fill('#hoststree-folder-name', 'Tmp');
+	await submitDialog(page, 'Create');
+	await nextMessage(page);
+	await clearMessages(page);
+	menu = await folderMenu(page, 'Genova/Porto/Tmp');
+	await menu.locator('a', {hasText: 'Delete'}).click();
+	message = await nextMessage(page);
+	check('an empty folder can be deleted', message.includes('Folder "Genova/Porto/Tmp" deleted.')
+		&& await folder(page, 'Genova/Porto/Tmp').count() === 0, message);
+	response = await postAction(page, 'hoststree.folder.delete', {data: {path: 'Genova'}});
+	check('a folder with hosts cannot be deleted', response.error?.messages?.[0]?.includes('not empty'), JSON.stringify(response));
+
+	// Select hosts from the folder menu.
+	menu = await folderMenu(page, 'Milano/LAN/Printer');
+	await menu.locator('a', {hasText: 'Select hosts'}).click();
+	check('"Select hosts" selects the editable hosts of the folder',
+		await folder(page, 'Milano/LAN/Printer').locator('.hoststree-host.is-selected').count() === 1);
+	await page.click('.js-hoststree-selection-clear');
+
+	// Acknowledgement: hint and "Unacknowledged only" option.
+	problems('demo');
+	await waitFor(async () => (await api('problem.get', {countOutput: true,
+		hostids: await hostid(token, 'mi-srv-02')}, token)) == 2);
+	const [average] = await api('problem.get', {output: ['eventid'], hostids: await hostid(token, 'mi-srv-02'),
+		severities: [3]}, token);
+	await api('event.acknowledge', {eventids: average.eventid, action: 2}, token);
+	await page.evaluate(() => view.refresh());
+	await page.waitForTimeout(800);
+	await expandPath(page, 'Roma/LAN/Switch');
+	await tileOf(page, 'mi-srv-02').locator('.hoststree-badges').hover();
+	const hint = await page.locator('.hintbox-wrap, .overlay-dialogue.wordbreak').last().innerText().catch(() => '');
+	check('badge hint shows acknowledged problems', hint.includes('Average: 1 (1 acknowledged)'), hint);
+
+	await selectZ(page, 'hoststree-filter-acknowledgement', '1');
+	await page.waitForTimeout(300);
+	check('"Unacknowledged only" counts unacknowledged problems (mi-srv-02: Warning 1 only)',
+		JSON.stringify(await tileOf(page, 'mi-srv-02').locator('.hoststree-badge').allInnerTexts()) === '["1"]'
+			&& await tileOf(page, 'mi-srv-02').evaluate(el => el.dataset.severity === '2'));
+	check('badge link opens Problems with unacknowledged problems only',
+		(await tileOf(page, 'mi-srv-02').locator('a.hoststree-badges').getAttribute('href')).includes('acknowledgement_status=1'));
+	check('Reset is enabled by the acknowledgement option', await page.locator('.js-hoststree-filter-reset').isEnabled());
+	await page.waitForTimeout(900);
+	await openTree(page);
+	check('acknowledgement option is saved in the profile',
+		(await page.locator('#hoststree-filter-acknowledgement').getAttribute('value')) === '1');
+	await page.click('.js-hoststree-filter-reset');
+	await page.waitForTimeout(900);
+	await api('event.acknowledge', {eventids: average.eventid, action: 16}, token);
+
+	check('no JavaScript errors', errors.length === 0, errors.join('\n       '));
+	await context.close();
+}
+
+async function phase4Operator(browser) {
+	console.log('\nPhase 4 – folders and multi-select with partial permissions (operator)');
+
+	reseed();
+	const token = await apiLogin(USERS.admin);
+	const {context, page, errors} = await newSession(browser, USERS.operator);
+	await openTree(page);
+
+	let menu = await folderMenu(page, 'Torino');
+	check('operator: Rename and Move are disabled for a folder with read-only hosts (Torino)',
+		await menu.locator('a', {hasText: 'Rename'}).evaluate(el => el.classList.contains('disabled'))
+			&& await menu.locator('a', {hasText: 'Move to'}).evaluate(el => el.classList.contains('disabled')));
+	await page.keyboard.press('Escape');
+	check('operator: folders with read-only hosts cannot be dragged',
+		!(await folder(page, 'Torino').locator(':scope > .hoststree-row').evaluate(el => el.draggable))
+			&& await folder(page, 'Roma').locator(':scope > .hoststree-row').evaluate(el => el.draggable));
+
+	let response = await postAction(page, 'hoststree.folder.move', {data: {source: 'Torino', target: 'Roma/Torino'}});
+	check('operator: forced move of a folder with read-only hosts is refused, nothing changed',
+		response.error?.messages?.[0]?.includes('You do not have permission to change these hosts')
+			&& (await hostTags(token, 'to-srv-01')).includes('tree=Torino/LAN/Server'), JSON.stringify(response));
+
+	const ids = Object.fromEntries((await api('host.get', {output: ['host'],
+		filter: {host: ['rm-web-01', 'to-srv-01']}}, token)).map(h => [h.host, h.hostid]));
+	response = await postAction(page, 'hoststree.host.move', {data: {target: 'Milano'}, hosts: [
+		{hostid: ids['rm-web-01'], source: 'Roma/DMZ/Web'},
+		{hostid: ids['to-srv-01'], source: 'Torino/LAN/Server'}
+	]});
+	check('operator: a multi-host move skips read-only hosts and reports them (warning)',
+		response.success?.warning === true && response.success.title === 'Host "rm-web-01" moved to "Milano".'
+			&& response.success.messages[0] === 'You do not have permission to change host "to-srv-01".'
+			&& (await hostTags(token, 'rm-web-01')).includes('tree=Milano')
+			&& (await hostTags(token, 'to-srv-01')).includes('tree=Torino/LAN/Server'), JSON.stringify(response));
+
+	check('no JavaScript errors', errors.length === 0, errors.join('\n       '));
+	await context.close();
+}
+
+async function phase4ReadOnly(browser) {
+	console.log('\nPhase 4 – read-only user (viewer)');
+
+	const {context, page, errors} = await newSession(browser, USERS.viewer);
+	await openTree(page);
+
+	check('viewer: no "New folder" button and no selection on click',
+		await page.locator('.js-hoststree-new-folder').count() === 0
+			&& await (async () => {
+				await page.click('.js-hoststree-expand-all');
+				await page.locator('.hoststree-host').first().click({position: {x: 3, y: 3}});
+				return await page.locator('.hoststree-host.is-selected').count() === 0;
+			})());
+
+	const menu = await folderMenu(page, 'Milano');
+	check('viewer: folder menu has view links only',
+		await menu.locator('a', {hasText: 'Problems'}).count() === 1 && await menu.locator('a', {hasText: 'Rename'}).count() === 0);
+	await page.keyboard.press('Escape');
+
+	const response = await postAction(page, 'hoststree.folder.create', {data: {path: 'Viewer'}});
+	check('viewer: forced folder request is denied', response.error?.title === 'Access denied', JSON.stringify(response));
+
+	check('no JavaScript errors', errors.length === 0, errors.join('\n       '));
+	await context.close();
+
+	reseed();
+}
+
 function phpLog() {
 	console.log('\nPHP / web server log');
 
@@ -1000,6 +1356,9 @@ try {
 	await phase3(browser);
 	await phase3Operator(browser);
 	await phase3ReadOnly(browser);
+	await phase4(browser);
+	await phase4Operator(browser);
+	await phase4ReadOnly(browser);
 }
 finally {
 	await browser.close();
