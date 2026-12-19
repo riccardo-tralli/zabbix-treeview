@@ -32,6 +32,8 @@ services:
       POSTGRES_PASSWORD: zabbix
       POSTGRES_DB: zabbix
       ZBX_CACHEUPDATEFREQUENCY: 10
+      # Room for the large installation benchmark (scripts/perf.py: 10 000 hosts, 60 000 items).
+      ZBX_CACHESIZE: 256M
     ports:
       - "10051:10051"
 

@@ -15,9 +15,10 @@ class ZabbixApiError(Exception):
 
 
 class ZabbixApi:
-	def __init__(self, url=DEFAULT_URL, token=None):
+	def __init__(self, url=DEFAULT_URL, token=None, timeout=30):
 		self.url = url
 		self.token = token
+		self.timeout = timeout
 		self._id = 0
 
 	def call(self, method, params=None):
@@ -30,7 +31,7 @@ class ZabbixApi:
 
 		request = urllib.request.Request(self.url, data=body, headers=headers)
 
-		with urllib.request.urlopen(request, timeout=30) as response:
+		with urllib.request.urlopen(request, timeout=self.timeout) as response:
 			payload = json.loads(response.read())
 
 		if 'error' in payload:
