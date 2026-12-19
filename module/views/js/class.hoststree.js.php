@@ -814,23 +814,26 @@
 				'color-warning', 'hoststree-maintenance'
 			);
 			icon.setAttribute('aria-label', <?= json_encode(_('In maintenance')) ?>);
-			icon.dataset.hintbox = '1';
-			icon.dataset.hintboxStatic = '1';
-			icon.dataset.hintboxContents = host.maintenance_type == <?= MAINTENANCE_TYPE_NORMAL ?>
+			CHostsTree.#setHint(icon, escapeHtml(host.maintenance_type == <?= MAINTENANCE_TYPE_NORMAL ?>
 				? <?= json_encode(_('In maintenance').' ['._('Maintenance with data collection').']') ?>
-				: <?= json_encode(_('In maintenance').' ['._('Maintenance without data collection').']') ?>;
+				: <?= json_encode(_('In maintenance').' ['._('Maintenance without data collection').']') ?>
+			), true);
 
 			return icon;
 		}
 
 		/**
-		 * Zabbix hover hint box on an element. The HTML goes into both data-hintbox-html (8.0) and
-		 * data-hintbox-contents (7.0).
+		 * Zabbix hint box on an element: shown on hover, or on click when static. The HTML goes into both
+		 * data-hintbox-html (8.0) and data-hintbox-contents (7.0).
 		 */
-		static #setHint(element, html) {
+		static #setHint(element, html, is_static = false) {
 			element.dataset.hintbox = '1';
 			element.dataset.hintboxHtml = html;
 			element.dataset.hintboxContents = html;
+
+			if (is_static) {
+				element.dataset.hintboxStatic = '1';
+			}
 		}
 
 		/**

@@ -9,6 +9,9 @@ import { execFileSync } from 'node:child_process';
 import { mkdirSync } from 'node:fs';
 
 const BASE = process.env.ZBX_BASE || 'http://localhost:8080';
+// Another stack (e.g. docker-compose.70.yml): ZBX_BASE, ZBX_URL (API, for the scripts), ZBX_WEB_CONTAINER,
+// ZBX_SERVER_CONTAINER (zabbix_sender in scripts/problems.sh).
+const WEB_CONTAINER = process.env.ZBX_WEB_CONTAINER || 'zbx-web';
 const SCREENSHOTS = process.argv.includes('--screenshots');
 const SHOT_DIR = new URL('../docs/screenshots/', import.meta.url).pathname;
 
@@ -429,6 +432,12 @@ async function phase2(browser) {
 			&& el.querySelector('.hoststree-badges') === null));
 	check('host in maintenance shows the wrench icon (rm-srv-03)',
 		await tile('rm-srv-03').locator('.hoststree-maintenance').count() === 1);
+	await tile('rm-srv-03').locator('.hoststree-maintenance').click();
+	const maintenance_hint = await page.locator('.hintbox-static').last().innerText({timeout: 5000}).catch(() => '');
+	check('clicking the wrench shows the maintenance type', maintenance_hint.includes('In maintenance [Maintenance with'),
+		maintenance_hint);
+	await page.keyboard.press('Escape');
+	await page.evaluate(() => hintBox.deleteAll());
 	check('suppressed problem of the host in maintenance is not counted by default',
 		await tile('rm-srv-03').evaluate(el => el.dataset.severity === '-1'));
 
@@ -1328,7 +1337,7 @@ function phpLog() {
 	let log = '';
 
 	try {
-		log = execFileSync('docker', ['logs', '--since', String(since), 'zbx-web'], {encoding: 'utf8', stdio: 'pipe'});
+		log = execFileSync('docker', ['logs', '--since', String(since), WEB_CONTAINER], {encoding: 'utf8', stdio: 'pipe'});
 	}
 	catch (e) {
 		log = (e.stdout || '') + (e.stderr || '');
