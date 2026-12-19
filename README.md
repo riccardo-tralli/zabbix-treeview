@@ -17,7 +17,9 @@ Hosts without the tag are grouped under **Unclassified**.
   segments with the number of active problems per severity, worst first. A folder's badge sums all hosts below
   it (each host counted once) and is shown only while the folder is closed: when it is open, the problems are
   already visible on its hosts and sub-folders. Hover for severity names; click to open Monitoring → Problems
-  filtered by that host, or by the folder's hosts with problems (Ctrl/Cmd-click opens a new tab). Colours and names follow Administration → General → Trigger displaying options.
+  filtered by that host, or by the folder's hosts with problems (Ctrl/Cmd-click opens a new tab). The hint also
+  says how many problems are acknowledged. Colours and names follow Administration → General → Trigger displaying
+  options.
 - Disabled hosts are greyed out (dashed tile, their problems are not counted); hosts in maintenance show the
   wrench icon. Problems suppressed by maintenance are not counted unless enabled in the settings.
 - **AJAX refresh**: hosts and problems are reloaded periodically with a single request (one `host.get` and one
@@ -27,6 +29,8 @@ Hosts without the tag are grouped under **Unclassified**.
   - search by host name or folder name (case-insensitive, matches highlighted); a matching folder shows all
     the hosts inside it;
   - minimum severity, status (enabled/disabled) and maintenance filters;
+  - **Problems: Unacknowledged only** counts only problems nobody has acknowledged yet (badges, severity filter
+    and the Problems links follow it);
   - folders containing results open automatically, counts show `matching/total`, the summary shows
     "N of M hosts"; folders closed while filtering do not change your saved tree; **Reset** or <kbd>Esc</kbd>
     in the search box clears it;
@@ -39,13 +43,34 @@ Hosts without the tag are grouped under **Unclassified**.
   adds it. Dropping anywhere inside a folder (row or contents) targets that folder.
   - Only for users who may edit the host: Admin/Super admin users with access to *Data collection → Hosts* and
     write permission on the host's groups. Other tiles are simply not draggable, and the server checks again.
-  - The request carries the CSRF token and is validated (host ID, normalized folder paths ≤ 255 characters).
+  - The request carries the CSRF token and is validated (host IDs, normalized folder paths ≤ 255 characters).
   - Clear messages for every failure: no write permission, host changed by someone else in the meantime (the
     tree is refreshed to the current state), folder tag created by host discovery (cannot be changed), API errors.
   - A host listed in several folders is moved only out of the folder it was dragged from.
   - Automatic refresh is paused while dragging.
 
   ![Drag and drop](docs/screenshots/drag-and-drop.png)
+- **Move several hosts at once**: click tiles to select them (<kbd>Ctrl</kbd>/<kbd>Cmd</kbd>+click also works on
+  the host name, <kbd>Shift</kbd>+click selects a range in the same folder, <kbd>Esc</kbd> clears), then drag one
+  of them or use **Move to…** in the selection bar. All hosts are updated with one `host.update`; hosts that
+  cannot be moved (no permission, changed meanwhile) are skipped and listed in a warning.
+
+  ![Selected hosts](docs/screenshots/multi-select.png)
+- **Folder menu** (the ⋯ button that appears on a folder row, or right click): open Problems or Monitoring → Hosts
+  for the folder, select its hosts, **New subfolder…**, **Rename…**, **Move to…** and **Delete** (empty folders).
+  Folders can also be dragged onto another folder.
+  - Renaming or moving a folder rewrites the tag of every host inside it, sub-folders included, in one
+    `host.update`. It is all or nothing: if you cannot change every host in the folder, or a tag inside was created
+    by host discovery, nothing is changed and the hosts are listed.
+  - A folder exists as long as hosts are in it. A new folder starts empty and is kept in your user profile
+    (visible only to you) until you move hosts into it; empty folders can be deleted.
+  - **New folder** in the page header creates a top-level folder.
+
+  ![Folder menu](docs/screenshots/folder-menu.png)
+- **Keyboard**: <kbd>Tab</kbd> to a host name and press <kbd>Space</kbd> to select it (<kbd>Enter</kbd> opens the
+  host menu as usual), then **Move to…** opens a dialog where you pick an existing folder (suggestions) or type a
+  new path, or choose Unclassified. The folder menu button is reachable with <kbd>Tab</kbd>; the context menu key
+  or <kbd>Shift</kbd>+<kbd>F10</kbd> on a folder also opens it.
 - Expanded/collapsed folders are saved in the user profile, so the tree reopens the way you left it.
   Until you change anything, top-level folders are expanded.
 - **Expand all** / **Collapse all**, kiosk mode.
@@ -99,10 +124,13 @@ through the API, for example:
 
 ### Limitations
 
-- Drop targets are existing folders; to create a new folder, set the tag on a host in the host configuration.
 - Which hosts are draggable is determined when the page is loaded; a host whose permissions change, or that is
   created later, becomes draggable after a page reload (the server always checks permissions on the move).
-- Moving is mouse-based (HTML5 drag & drop); there is no keyboard alternative yet.
+- Empty folders are per user (stored in the user profile) until hosts are moved into them.
+- The folder menu's Hosts link (and the Problems link of a folder with more than 200 hosts with problems) filters
+  Monitoring → Hosts / Problems by the folder tag: one "equals" condition per folder path, or "contains" the folder
+  path when the folder has more than 50 sub-folders (which can also match lookalike names). Tag values with extra
+  spaces around the separators (`Milano / LAN`) are shown in the tree but not matched by these "equals" filters.
 
 ### Performance note
 

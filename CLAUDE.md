@@ -9,6 +9,7 @@ a host tag (default `tree`, path separator `/`). All UI text, code and commits a
 - [x] Phase 2 – severity badges, disabled/maintenance, AJAX refresh, settings dialog
 - [x] Extra – search and filters (client-side, saved in the profile)
 - [x] Phase 3 – drag & drop (host.update of the tag), CSRF, validation, write permission only
+- [x] Extra – multi-select move, folder menu (create/rename/move/delete, links), keyboard move, acknowledgement
 
 ## Repository layout
 
@@ -17,7 +18,9 @@ module/                 the Zabbix module (mounted as /usr/share/zabbix/modules/
   manifest.json         id hoststree, namespace HostsTree, actions, config defaults
   Module.php            menu entry, config getters (tag, refresh interval, show suppressed)
   actions/              HostsTreeView (page), HostsTreeViewRefresh (JSON, GET), HostsTreeStateUpdate (profile),
-                        HostsTreeFilterUpdate (profile), HostsTreeHostMove (drag & drop, host.update),
+                        HostsTreeFilterUpdate (profile), HostsTreeEditBase (abstract, write actions):
+                        HostsTreeHostMove (hosts[] → target), HostsTreeFolderMove (rename/move folder),
+                        HostsTreeFolderCreate/Delete (empty folders in the profile),
                         HostsTreeSettingsEdit/Update (popup, Super admin, module.update via setConfig)
   includes/             TreeBuilder, ProblemAggregator, TagMover (pure, unit-tested), HostsTreeData (API),
                         TreeState (CProfile)
@@ -100,14 +103,17 @@ The e2e suite raises/resolves problems itself and resets the module config to `{
 
 - Folder key = normalized path (`TreeBuilder::normalizePath`); Unclassified key = `/` (cannot collide).
 - Payload to JS: `{tree: {name, path, unclassified, folders[], hostids[]}, hosts: {hostid: {hostid, name, status,
-  maintenance_status, maintenance_type, problems: [6 counts], severity: -1..5}}}`. Folder aggregation (distinct
-  hosts, counts, worst severity) is done in JS (`CHostsTree.#getFolderStats`); disabled hosts never count.
+  maintenance_status, maintenance_type, problems: [6 counts], unacknowledged: [6 counts], severity: -1..5}}}`.
+  Folder aggregation (distinct hosts, counts, worst severity) is done in JS (`CHostsTree.#getFolderStats`);
+  disabled hosts never count. The JS recomputes severity from `problems` or `unacknowledged` (`#hostProblems`).
 - Refresh = `HostsTreeData::get()`: exactly one `host.get` (selectTags, selectTriggers) + one `problem.get`
   (`suppressed: false` unless configured).
 - Module config: DB `module.config` **replaces** manifest `config` entirely (empty `{}` after module.create),
   so every getter in Module.php must keep its own default.
 - Profile: `web.hoststree.expanded` (array of paths, PROFILE_TYPE_STR) + `web.hoststree.expanded.saved`
-  (int flag; absent → top-level folders expanded by default), `web.hoststree.filter.*` (see Filters).
+  (int flag; absent → top-level folders expanded by default), `web.hoststree.filter.*` (see Filters),
+  `web.hoststree.folders` (empty folders created by the user; removed when hosts are moved in, see
+  `TreeState::removeAncestorPaths`). `TreeBuilder::build($hosts, $tag, $extra_paths)` adds them to the tree.
 
 ## Filters
 
@@ -117,20 +123,34 @@ The e2e suite raises/resolves problems itself and resets the module config to `{
 - While filtering: all folders open, user closes go to `#filter_collapsed` (reset on filter change), no
   `hoststree:toggle` → saved expanded state untouched. Badges/counts are computed on the filtered tree;
   counts show `filtered/total` using `#total_counts` from the full tree.
-- Profile: `web.hoststree.filter.{search,severity,status,maintenance}`; default values are deleted, not stored.
-- `hoststree:render` event carries `{shown, total, filtering}` for the summary and the Reset button state.
+- Profile: `web.hoststree.filter.{search,severity,status,maintenance,acknowledgement}`; default values are deleted.
+- `acknowledgement` (0 all, 1 unacknowledged only) changes counts only: it is not part of `isFiltering()` (no
+  auto-expand) but enables Reset (`modified` in the render event).
+- `hoststree:render` event carries `{shown, total, filtering, modified}` for the summary and the Reset button.
 
 ## Drag & drop
 
-- Client: tiles of editable hosts get `draggable=true` (`editable` from HostsTreeView: Super admin → all; Admin with
-  UI_CONFIGURATION_HOSTS → `host.get editable`; others → none). Drop target = `e.target.closest('.hoststree-folder')`
-  ≠ source folder. `hoststree:move` → page POSTs `hoststree.host.move` {hostid, source, target, _csrf_token}, then
-  refreshes. Refresh is paused between `hoststree:dragstart` and `hoststree:dragend` (re-render would detach the
-  dragged node, and its dragend would never fire).
-- Server (HostsTreeHostMove): user type ≥ Admin + UI_CONFIGURATION_HOSTS (else Zabbix "Access denied"); paths via
-  `TreeState::isValidPath`; `host.get editable` (else "You do not have permission to change host …");
-  `TagMover::move()` computes new **manual** tags (host.update never deletes automatic tags; an automatic source
-  tag → refuse); conflict when the host is no longer in `source` → message + client refresh.
+- Client: tiles of editable hosts get `draggable=true` (`editable` from HostsTreeView: `{enabled, all, hostids}`;
+  Super admin → all; Admin with UI_CONFIGURATION_HOSTS → `host.get editable`; others → none). Drop target =
+  `e.target.closest('.hoststree-folder')` (`#getDropFolder`). `hoststree:move` {hosts: [{hostid, source}], target}
+  → page POSTs `hoststree.host.move` (`hosts[i][hostid|source]`, target, `_csrf_token`), then refreshes. Refresh is
+  paused between `hoststree:dragstart` and `hoststree:dragend` (re-render would detach the dragged node).
+- Selection: `#selection` keyed by `"<path>\n<hostid>"` (a host can be in several folders); pruned in `setData`.
+  Tile click / Ctrl-click (stops the host menu via stopPropagation before the document handler) / Shift range /
+  Space on the name. Dragging a selected tile drags the whole selection (custom drag image "N hosts").
+- Folder drag: rows of folders whose hosts are all editable (`canEditFolder`) are draggable (not while filtering);
+  not onto itself, its sub-folders, its parent or Unclassified → `hoststree:foldermove` {source, target}.
+- Folder menu: Zabbix `jQuery(el).menuPopup(sections, new jQuery.Event(e), {position})` with clickCallbacks →
+  `hoststree:folderaction`; dialogs are client-side `overlayDialogue` (`view.#openDialog`, submit rejects with
+  `{title, messages}` to keep the dialog open with the error).
+- Server: `HostsTreeEditBase::checkPermissions` = user type ≥ Admin + UI_CONFIGURATION_HOSTS (else "Access
+  denied"). HostMove: per-host `host.get editable`, `TagMover::move()` (manual tags only; automatic source tag →
+  refuse), skipped hosts reported with `success.warning`. FolderMove: `getFolderHosts()` (tag LIKE first segment,
+  exact match in PHP), all hosts must be editable, `TagMover::moveFolder()`, one `host.update` with all hosts.
+- Tests: Playwright `dragTo` cannot scroll during a drag, so `showOnly()` opens only the folders involved; the suite
+  runs `scripts/seed.py` before and after to reset tags. Wait ~150 ms after opening a Zabbix menu before closing
+  it: menuPopup binds its document handlers in a setTimeout, an earlier Escape leaves a stale handler that closes
+  the next menu.
 - Tests: Playwright `dragTo` cannot scroll during a drag, so `showOnly()` opens only the folders involved; the suite
   runs `scripts/seed.py` before and after to reset tags.
 
