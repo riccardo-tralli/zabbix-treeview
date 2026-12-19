@@ -13,6 +13,8 @@
 
 		#csrf_tokens = {};
 		#save_timeout = null;
+		#filter_timeout = null;
+		#filter_save_timeout = null;
 
 		#refresh_interval = 0;
 		#refresh_timeout = null;
@@ -23,15 +25,18 @@
 		 */
 		#refresh_error_box = null;
 
-		init({tree, hosts, expanded, severities, refresh_interval, csrf_tokens}) {
+		init({tree, hosts, expanded, filter, severities, refresh_interval, csrf_tokens}) {
 			this.#csrf_tokens = csrf_tokens;
 			this.#refresh_interval = refresh_interval * 1000;
 
 			const container = document.getElementById('hoststree');
 
-			this.#tree = new CHostsTree(container, {tree, hosts, expanded, severities});
-
+			container.addEventListener(CHostsTree.EVENT_RENDER, e => this.#updateFilterSummary(e.detail));
 			container.addEventListener(CHostsTree.EVENT_TOGGLE, e => this.#scheduleStateSave(e.detail.expanded));
+
+			this.#tree = new CHostsTree(container, {tree, hosts, expanded, severities, filter});
+
+			this.#initFilter();
 
 			document.querySelector('.js-hoststree-expand-all')
 				.addEventListener('click', () => this.#tree.expandAll());
@@ -127,6 +132,90 @@
 		#clearRefreshError() {
 			this.#refresh_error_box?.remove();
 			this.#refresh_error_box = null;
+		}
+
+		#initFilter() {
+			const search = document.getElementById('hoststree-filter-search');
+
+			search.addEventListener('input', () => {
+				clearTimeout(this.#filter_timeout);
+				this.#filter_timeout = setTimeout(() => this.#applyFilter(), 250);
+			});
+
+			search.addEventListener('keydown', e => {
+				if (e.key === 'Escape' && search.value !== '') {
+					e.stopPropagation();
+					search.value = '';
+					this.#applyFilter();
+				}
+				else if (e.key === 'Enter') {
+					e.preventDefault();
+					clearTimeout(this.#filter_timeout);
+					this.#applyFilter();
+				}
+			});
+
+			for (const id of ['hoststree-filter-severity', 'hoststree-filter-status', 'hoststree-filter-maintenance']) {
+				document.getElementById(id).addEventListener('change', () => this.#applyFilter());
+			}
+
+			document.querySelector('.js-hoststree-filter-reset').addEventListener('click', () => {
+				search.value = '';
+
+				for (const id of ['hoststree-filter-severity', 'hoststree-filter-status',
+						'hoststree-filter-maintenance']) {
+					document.getElementById(id).value = '-1';
+				}
+
+				this.#applyFilter();
+				search.focus();
+			});
+		}
+
+		#readFilter() {
+			return {
+				search: document.getElementById('hoststree-filter-search').value.trim(),
+				severity: Number(document.getElementById('hoststree-filter-severity').value),
+				status: Number(document.getElementById('hoststree-filter-status').value),
+				maintenance: Number(document.getElementById('hoststree-filter-maintenance').value)
+			};
+		}
+
+		#applyFilter() {
+			const filter = this.#readFilter();
+
+			if (JSON.stringify(filter) === JSON.stringify(this.#tree.getFilter())) {
+				return;
+			}
+
+			this.#tree.setFilter(filter);
+
+			clearTimeout(this.#filter_save_timeout);
+			this.#filter_save_timeout = setTimeout(() => this.#saveFilter(filter), 500);
+		}
+
+		#saveFilter(filter) {
+			const action = 'hoststree.filter.update';
+			const body = new URLSearchParams({
+				[CSRF_TOKEN_NAME]: this.#csrf_tokens[action],
+				filter_search: filter.search,
+				filter_severity: filter.severity,
+				filter_status: filter.status,
+				filter_maintenance: filter.maintenance
+			});
+
+			this.#post(action, body).catch(error => this.#showError(error));
+		}
+
+		#updateFilterSummary({shown, total, filtering}) {
+			const summary = document.getElementById('hoststree-filter-summary');
+			const reset = document.querySelector('.js-hoststree-filter-reset');
+
+			summary.textContent = filtering
+				? sprintf(<?= json_encode(_('%1$s of %2$s hosts')) ?>, shown, total)
+				: sprintf(<?= json_encode(_('%1$s hosts')) ?>, total);
+			summary.classList.toggle('is-filtered', filtering);
+			reset.disabled = !filtering;
 		}
 
 		#openSettings(trigger_element) {

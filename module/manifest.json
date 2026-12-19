@@ -22,6 +22,10 @@
 			"class": "HostsTreeStateUpdate",
 			"layout": "layout.json"
 		},
+		"hoststree.filter.update": {
+			"class": "HostsTreeFilterUpdate",
+			"layout": "layout.json"
+		},
 		"hoststree.settings.edit": {
 			"class": "HostsTreeSettingsEdit",
 			"view": "hoststree.settings.edit",

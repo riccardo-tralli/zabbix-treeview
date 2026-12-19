@@ -51,6 +51,71 @@ if ($data['show_suppressed']) {
 	$toolbar_info[] = ' · '._('suppressed problems included');
 }
 
+// Filter bar: filtering runs in the browser on the data already loaded (no extra API calls).
+$severity_options = [new CSelectOption(-1, _('Any'))];
+
+foreach ($data['severities'] as $severity => $info) {
+	$severity_options[] = new CSelectOption($severity, $info['name']);
+}
+
+$filter = $data['filter'];
+
+$filter_bar = (new CDiv())
+	->addClass('hoststree-filter')
+	->setAttribute('role', 'search')
+	->addItem(
+		(new CTextBox('filter_search', $filter['search'], false, 255))
+			->setId('hoststree-filter-search')
+			->addClass('hoststree-filter-search')
+			->setWidth(ZBX_TEXTAREA_FILTER_STANDARD_WIDTH)
+			->setAttribute('placeholder', _('Search hosts or folders'))
+			->setAttribute('aria-label', _('Search hosts or folders'))
+			->setAttribute('autocomplete', 'off')
+	)
+	->addItem([
+		new CLabel(_('Minimum severity'), 'label-hoststree-filter-severity'),
+		(new CSelect('filter_severity'))
+			->setId('hoststree-filter-severity')
+			->setFocusableElementId('label-hoststree-filter-severity')
+			->setValue($filter['severity'])
+			->addOptions($severity_options)
+	])
+	->addItem([
+		new CLabel(_('Status'), 'label-hoststree-filter-status'),
+		(new CSelect('filter_status'))
+			->setId('hoststree-filter-status')
+			->setFocusableElementId('label-hoststree-filter-status')
+			->setValue($filter['status'])
+			->addOptions(CSelect::createOptionsFromArray([
+				-1 => _('Any'),
+				HOST_STATUS_MONITORED => _('Enabled'),
+				HOST_STATUS_NOT_MONITORED => _('Disabled')
+			]))
+	])
+	->addItem([
+		new CLabel(_('Maintenance'), 'label-hoststree-filter-maintenance'),
+		(new CSelect('filter_maintenance'))
+			->setId('hoststree-filter-maintenance')
+			->setFocusableElementId('label-hoststree-filter-maintenance')
+			->setValue($filter['maintenance'])
+			->addOptions(CSelect::createOptionsFromArray([
+				-1 => _('Any'),
+				HOST_MAINTENANCE_STATUS_ON => _('In maintenance'),
+				HOST_MAINTENANCE_STATUS_OFF => _('Not in maintenance')
+			]))
+	])
+	->addItem(
+		(new CSimpleButton(_('Reset')))
+			->addClass(ZBX_STYLE_BTN_LINK)
+			->addClass('js-hoststree-filter-reset')
+	)
+	->addItem(
+		(new CSpan())
+			->setId('hoststree-filter-summary')
+			->addClass('hoststree-filter-summary')
+			->setAttribute('aria-live', 'polite')
+	);
+
 (new CHtmlPage())
 	->setTitle(_('Hosts tree'))
 	->setWebLayoutMode($web_layout_mode)
@@ -59,6 +124,7 @@ if ($data['show_suppressed']) {
 		(new CDiv())
 			->addClass(ZBX_STYLE_TABLE_FORMS_CONTAINER)
 			->addClass('hoststree-wrapper')
+			->addItem($filter_bar)
 			->addItem(
 				(new CDiv())
 					->addClass('hoststree-toolbar')
@@ -80,6 +146,7 @@ if ($data['show_suppressed']) {
 		'tree' => $data['tree'],
 		'hosts' => (object) $data['hosts'],
 		'expanded' => $data['expanded'],
+		'filter' => $data['filter'],
 		'severities' => $data['severities'],
 		'refresh_interval' => $data['refresh_interval'],
 		'csrf_tokens' => $data['csrf_tokens']

@@ -46,12 +46,14 @@ class HostsTreeView extends CController {
 		$response = new CControllerResponseData(HostsTreeData::get($tag, $module->getShowSuppressed()) + [
 			'tag' => $tag,
 			'expanded' => TreeState::getExpanded(),
+			'filter' => TreeState::getFilter(),
 			'severities' => $severities,
 			'refresh_interval' => $module->getEffectiveRefreshInterval(),
 			'show_suppressed' => $module->getShowSuppressed(),
 			'can_configure' => $this->getUserType() == USER_TYPE_SUPER_ADMIN,
 			'csrf_tokens' => [
-				'hoststree.state.update' => CCsrfTokenHelper::get('hoststree.state.update')
+				'hoststree.state.update' => CCsrfTokenHelper::get('hoststree.state.update'),
+				'hoststree.filter.update' => CCsrfTokenHelper::get('hoststree.filter.update')
 			]
 		]);
 		$response->setTitle(_('Hosts tree'));
