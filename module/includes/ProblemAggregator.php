@@ -15,11 +15,12 @@ class ProblemAggregator {
 
 	/**
 	 * @param array $hosts     [hostid => ['status' => int, 'triggers' => [['triggerid' => id], ...]]]
-	 * @param array $problems  [['objectid' => triggerid, 'severity' => int], ...]
+	 * @param array $problems  [['objectid' => triggerid, 'severity' => int, 'acknowledged' => 0|1], ...]
+	 * @param bool  $unacknowledged_only  Skip acknowledged problems.
 	 *
 	 * @return array  [hostid => [count_sev0, ..., count_sev5]] for monitored hosts with at least one problem.
 	 */
-	public static function countByHost(array $hosts, array $problems): array {
+	public static function countByHost(array $hosts, array $problems, bool $unacknowledged_only = false): array {
 		$trigger_hosts = [];
 
 		foreach ($hosts as $hostid => $host) {
@@ -39,7 +40,8 @@ class ProblemAggregator {
 			$severity = (int) $problem['severity'];
 
 			if (!array_key_exists($problem['objectid'], $trigger_hosts)
-					|| $severity < 0 || $severity >= self::SEVERITY_COUNT) {
+					|| $severity < 0 || $severity >= self::SEVERITY_COUNT
+					|| ($unacknowledged_only && ($problem['acknowledged'] ?? EVENT_NOT_ACKNOWLEDGED) == EVENT_ACKNOWLEDGED)) {
 				continue;
 			}
 

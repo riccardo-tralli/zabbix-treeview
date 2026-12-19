@@ -6,6 +6,8 @@
 
 define('HOST_STATUS_MONITORED', 0);
 define('HOST_STATUS_NOT_MONITORED', 1);
+define('EVENT_NOT_ACKNOWLEDGED', '0');
+define('EVENT_ACKNOWLEDGED', '1');
 
 require '/module/includes/ProblemAggregator.php';
 
@@ -43,7 +45,7 @@ $hosts = [
 $problems = [
 	['objectid' => '100', 'severity' => '5'],
 	['objectid' => '101', 'severity' => '2'],
-	['objectid' => '101', 'severity' => '2'],   // two problems of the same multi-problem trigger
+	['objectid' => '101', 'severity' => '2', 'acknowledged' => '1'],   // two problems of the same multi-problem trigger
 	['objectid' => '102', 'severity' => '0'],
 	['objectid' => '300', 'severity' => '3'],
 	['objectid' => '400', 'severity' => '4'],   // on a disabled host
@@ -60,6 +62,10 @@ check('disabled host problems are ignored', false, array_key_exists('40', $count
 check('hosts without problems are omitted', false, array_key_exists('50', $counts));
 check('unknown triggers and invalid severities are ignored', ['10', '20', '30'], array_map('strval', array_keys($counts)));
 check('no problems: empty result', [], ProblemAggregator::countByHost($hosts, []));
+
+$unack = ProblemAggregator::countByHost($hosts, $problems, true);
+check('unacknowledged only skips acknowledged problems', [1, 0, 1, 0, 0, 1], $unack['10']);
+check('unacknowledged only keeps problems without the field', [0, 0, 0, 1, 0, 0], $unack['20']);
 
 check('max severity', 5, ProblemAggregator::maxSeverity([1, 0, 2, 0, 0, 1]));
 check('max severity not classified', 0, ProblemAggregator::maxSeverity([3, 0, 0, 0, 0, 0]));
