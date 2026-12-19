@@ -25,17 +25,20 @@ Hosts without the tag are grouped under **Unclassified**.
 - **AJAX refresh**: hosts and problems are reloaded periodically with a single request (a fixed number of API
   calls on the server, see *Performance*) without losing the expanded folders. Polling pauses in background tabs and resumes
   when the tab is visible again; failures are reported with a clear message and the "Updated" time turns red.
-- **Search and filters** above the tree:
-  - search by host name or folder name (case-insensitive, matches highlighted); a matching folder shows all
-    the hosts inside it;
-  - minimum severity, status (enabled/disabled) and maintenance filters;
-  - **Problems: Unacknowledged only** counts only problems nobody has acknowledged yet (badges, severity filter
+- **Search and filters** in a standard Zabbix filter panel above the tree (collapsible from its *Filter* tab,
+  like Monitoring → Hosts):
+  - **Name**: search by host name or folder name (case-insensitive, matches highlighted); a matching folder
+    shows all the hosts inside it;
+  - **Minimum severity**, **Status** (Any / Enabled / Disabled) and **Maintenance** (Any / In maintenance /
+    Not in maintenance);
+  - **Unacknowledged only** counts only problems nobody has acknowledged yet (badges, severity filter
     and the Problems links follow it);
   - folders containing results open automatically, counts show `matching/total`, the summary shows
     "N of M hosts"; folders closed while filtering do not change your saved tree; **Reset** or <kbd>Esc</kbd>
     in the search box clears it;
-  - filtering runs in the browser on the loaded data (no extra API calls) and the filter is saved in your
-    user profile.
+  - filtering runs in the browser on the loaded data (no extra API calls) as you type or click: **Apply** and
+    <kbd>Enter</kbd> do not reload the page; the filter and the open/collapsed state of the panel are saved in
+    your user profile.
 
   ![Search](docs/screenshots/filter-search.png)
 - **Drag & drop** a host tile onto another folder to move it: the module rewrites the host's folder tag with

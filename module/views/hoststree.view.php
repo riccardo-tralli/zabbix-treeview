@@ -60,95 +60,106 @@ if ($data['show_suppressed']) {
 	$toolbar_info[] = ' · '._('suppressed problems included');
 }
 
-// Filter bar: filtering runs in the browser on the data already loaded (no extra API calls).
+// Filter, laid out like the Zabbix list filters (CFilter). Filtering runs in the browser on the data already loaded
+// (no extra API calls): fields apply as they change, Apply and Enter apply at once, nothing reloads the page.
 $severity_options = [new CSelectOption(-1, _('Any'))];
 
 foreach ($data['severities'] as $severity => $info) {
 	$severity_options[] = new CSelectOption($severity, $info['name']);
 }
 
-$filter = $data['filter'];
+$filter_values = $data['filter'];
 
-$filter_bar = (new CDiv())
-	->addClass('hoststree-filter')
-	->setAttribute('role', 'search')
-	->addItem(
-		(new CTextBox('filter_search', $filter['search'], false, 255))
-			->setId('hoststree-filter-search')
-			->addClass('hoststree-filter-search')
-			->setWidth(ZBX_TEXTAREA_FILTER_STANDARD_WIDTH)
-			->setAttribute('placeholder', _('Search hosts or folders'))
-			->setAttribute('aria-label', _('Search hosts or folders'))
-			->setAttribute('autocomplete', 'off')
-	)
-	->addItem((new CDiv([
-		new CLabel(_('Minimum severity'), 'label-hoststree-filter-severity'),
-		(new CSelect('filter_severity'))
-			->setId('hoststree-filter-severity')
-			->setFocusableElementId('label-hoststree-filter-severity')
-			->setValue($filter['severity'])
-			->addOptions($severity_options)
-	]))->addClass('hoststree-filter-field'))
-	->addItem((new CDiv([
-		new CLabel(_('Status'), 'label-hoststree-filter-status'),
-		(new CSelect('filter_status'))
-			->setId('hoststree-filter-status')
-			->setFocusableElementId('label-hoststree-filter-status')
-			->setValue($filter['status'])
-			->addOptions(CSelect::createOptionsFromArray([
-				-1 => _('Any'),
-				HOST_STATUS_MONITORED => _('Enabled'),
-				HOST_STATUS_NOT_MONITORED => _('Disabled')
-			]))
-	]))->addClass('hoststree-filter-field'))
-	->addItem((new CDiv([
-		new CLabel(_('Maintenance'), 'label-hoststree-filter-maintenance'),
-		(new CSelect('filter_maintenance'))
-			->setId('hoststree-filter-maintenance')
-			->setFocusableElementId('label-hoststree-filter-maintenance')
-			->setValue($filter['maintenance'])
-			->addOptions(CSelect::createOptionsFromArray([
-				-1 => _('Any'),
-				HOST_MAINTENANCE_STATUS_ON => _('In maintenance'),
-				HOST_MAINTENANCE_STATUS_OFF => _('Not in maintenance')
-			]))
-	]))->addClass('hoststree-filter-field'))
-	->addItem((new CDiv([
-		new CLabel(_('Problems'), 'label-hoststree-filter-acknowledgement'),
-		(new CSelect('filter_acknowledgement'))
-			->setId('hoststree-filter-acknowledgement')
-			->setFocusableElementId('label-hoststree-filter-acknowledgement')
-			->setValue($filter['acknowledgement'])
-			->addOptions(CSelect::createOptionsFromArray([
-				ZBX_ACK_STATUS_ALL => _('All'),
-				ZBX_ACK_STATUS_UNACK => _('Unacknowledged only')
-			]))
-	]))->addClass('hoststree-filter-field'))
-	->addItem(
-		(new CSimpleButton(_('Reset')))
-			->addClass(ZBX_STYLE_BTN_LINK)
-			->addClass('js-hoststree-filter-reset')
-	)
-	->addItem(
-		(new CSpan())
-			->setId('hoststree-filter-summary')
-			->addClass('hoststree-filter-summary')
-			->setAttribute('aria-live', 'polite')
+$filter = (new CFilter())
+	->setId('hoststree-filter')
+	->setActiveTab($filter_values['active'])
+	->hideFilterButtons()
+	->addFilterTab(_('Filter'), [
+		(new CFormGrid())
+			->addClass(CFormGrid::ZBX_STYLE_FORM_GRID_LABEL_WIDTH_TRUE)
+			->addItem([
+				new CLabel(_('Name'), 'hoststree-filter-search'),
+				new CFormField(
+					(new CTextBox('filter_search', $filter_values['search'], false, 255))
+						->setId('hoststree-filter-search')
+						->setWidth(ZBX_TEXTAREA_MEDIUM_WIDTH)
+						->setAttribute('placeholder', _('host or folder name'))
+						->setAttribute('autocomplete', 'off')
+				)
+			])
+			->addItem([
+				new CLabel(_('Minimum severity'), 'label-hoststree-filter-severity'),
+				new CFormField(
+					(new CSelect('filter_severity'))
+						->setId('hoststree-filter-severity')
+						->setFocusableElementId('label-hoststree-filter-severity')
+						->setValue($filter_values['severity'])
+						->addOptions($severity_options)
+				)
+			]),
+		(new CFormGrid())
+			->addClass(CFormGrid::ZBX_STYLE_FORM_GRID_LABEL_WIDTH_TRUE)
+			->addItem([
+				new CLabel(_('Status'), 'hoststree-filter-status'),
+				new CFormField(
+					(new CRadioButtonList('filter_status', (int) $filter_values['status']))
+						->setId('hoststree-filter-status')
+						->addValue(_('Any'), -1)
+						->addValue(_('Enabled'), HOST_STATUS_MONITORED)
+						->addValue(_('Disabled'), HOST_STATUS_NOT_MONITORED)
+						->setModern()
+				)
+			])
+			->addItem([
+				new CLabel(_('Maintenance'), 'hoststree-filter-maintenance'),
+				new CFormField(
+					(new CRadioButtonList('filter_maintenance', (int) $filter_values['maintenance']))
+						->setId('hoststree-filter-maintenance')
+						->addValue(_('Any'), -1)
+						->addValue(_('In maintenance'), HOST_MAINTENANCE_STATUS_ON)
+						->addValue(_('Not in maintenance'), HOST_MAINTENANCE_STATUS_OFF)
+						->setModern()
+				)
+			])
+			->addItem([
+				new CLabel(_('Unacknowledged only'), 'hoststree-filter-acknowledgement'),
+				new CFormField(
+					(new CCheckBox('filter_acknowledgement', ZBX_ACK_STATUS_UNACK))
+						->setId('hoststree-filter-acknowledgement')
+						->setChecked($filter_values['acknowledgement'] == ZBX_ACK_STATUS_UNACK)
+				)
+			])
+	], (new CDiv())
+		->addClass(ZBX_STYLE_FILTER_FORMS)
+		->addItem(
+			(new CSubmitButton(_('Apply'), 'filter_set', 1))->addClass('js-hoststree-filter-apply')
+		)
+		->addItem(
+			(new CSimpleButton(_('Reset')))
+				->addClass(ZBX_STYLE_BTN_ALT)
+				->addClass('js-hoststree-filter-reset')
+		)
 	);
 
 (new CHtmlPage())
 	->setTitle(_('Hosts tree'))
 	->setWebLayoutMode($web_layout_mode)
 	->setControls((new CTag('nav', true, $controls))->setAttribute('aria-label', _('Content controls')))
+	->addItem($filter)
 	->addItem(
 		(new CDiv())
 			->addClass(ZBX_STYLE_TABLE_FORMS_CONTAINER)
 			->addClass('hoststree-wrapper')
-			->addItem($filter_bar)
 			->addItem(
 				(new CDiv())
 					->addClass('hoststree-toolbar')
 					->addItem((new CSpan($toolbar_info))->addClass(ZBX_STYLE_GREY))
+					->addItem(
+						(new CSpan())
+							->setId('hoststree-filter-summary')
+							->addClass('hoststree-filter-summary')
+							->setAttribute('aria-live', 'polite')
+					)
 					->addItem(
 						(new CSpan())
 							->setId('hoststree-updated')

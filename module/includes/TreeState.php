@@ -32,7 +32,8 @@ class TreeState {
 		'severity' => self::FILTER_ANY,     // minimum severity, -1 = any host
 		'status' => self::FILTER_ANY,       // HOST_STATUS_MONITORED | HOST_STATUS_NOT_MONITORED
 		'maintenance' => self::FILTER_ANY,  // 1 = in maintenance, 0 = not in maintenance
-		'acknowledgement' => ZBX_ACK_STATUS_ALL // ZBX_ACK_STATUS_UNACK = count unacknowledged problems only
+		'acknowledgement' => ZBX_ACK_STATUS_ALL, // ZBX_ACK_STATUS_UNACK = count unacknowledged problems only
+		'active' => 1                       // filter tab: 1 = open, 0 = collapsed
 	];
 
 	/**
@@ -63,7 +64,7 @@ class TreeState {
 	 * Filter of the page as stored in the user profile.
 	 *
 	 * @return array  ['search' => string, 'severity' => int, 'status' => int, 'maintenance' => int,
-	 *                 'acknowledgement' => int]
+	 *                 'acknowledgement' => int, 'active' => int]
 	 */
 	public static function getFilter(): array {
 		return [
@@ -71,7 +72,8 @@ class TreeState {
 			'severity' => (int) CProfile::get(self::IDX_FILTER.'severity', self::FILTER_ANY),
 			'status' => (int) CProfile::get(self::IDX_FILTER.'status', self::FILTER_ANY),
 			'maintenance' => (int) CProfile::get(self::IDX_FILTER.'maintenance', self::FILTER_ANY),
-			'acknowledgement' => (int) CProfile::get(self::IDX_FILTER.'acknowledgement', ZBX_ACK_STATUS_ALL)
+			'acknowledgement' => (int) CProfile::get(self::IDX_FILTER.'acknowledgement', ZBX_ACK_STATUS_ALL),
+			'active' => (int) CProfile::get(self::IDX_FILTER.'active', 1)
 		];
 	}
 

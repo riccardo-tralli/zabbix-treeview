@@ -597,6 +597,12 @@ async function selectZ(page, id, value) {
 	await page.locator(`z-select#${id} li[value="${value}"]`).click();
 }
 
+/** Horizontal selector (CRadioButtonList) of the filter: click the label of the value. */
+async function selectRadio(page, name, value) {
+	await page.locator(`#hoststree-filter label[for="${await page.locator(`input[name="${name}"][value="${value}"]`)
+		.getAttribute('id')}"]`).click();
+}
+
 async function shownHosts(page) {
 	return [...new Set(await page.locator('.hoststree-host-name').allInnerTexts())].sort();
 }
@@ -617,16 +623,18 @@ async function filters(browser) {
 	const {context, page, errors} = await newSession(browser, USERS.admin);
 	await openTree(page);
 
-	if (await page.locator('.js-hoststree-filter-reset').isEnabled()) {
-		await page.click('.js-hoststree-filter-reset');
-	}
+	await page.click('.js-hoststree-filter-reset');
 
 	await page.click('.js-hoststree-collapse-all');
 	await waitFilterSaved(page);
 
 	check('summary shows the total without a filter',
 		(await page.locator('#hoststree-filter-summary').innerText()) === `${api_hosts.length} hosts`);
-	check('Reset is disabled without a filter', await page.locator('.js-hoststree-filter-reset').isDisabled());
+	check('filter uses the Zabbix filter layout (filter tab, Status and Maintenance as horizontal selectors)',
+		await page.locator('#hoststree-filter .filter-trigger.zi-filter').count() === 1
+			&& await page.locator('#hoststree-filter ul.radio-list-control#hoststree-filter-status').count() === 1
+			&& await page.locator('#hoststree-filter ul.radio-list-control#hoststree-filter-maintenance').count() === 1
+			&& await page.locator('#hoststree-filter input[type="checkbox"]#hoststree-filter-acknowledgement').count() === 1);
 
 	// Search by host name.
 	await page.fill('#hoststree-filter-search', 'SRV');
@@ -679,14 +687,14 @@ async function filters(browser) {
 	await selectZ(page, 'hoststree-filter-severity', -1);
 
 	// Status.
-	await selectZ(page, 'hoststree-filter-status', 1);
+	await selectRadio(page, 'filter_status', 1);
 	await page.waitForTimeout(300);
 	check('status Disabled shows only disabled hosts', JSON.stringify(await shownHosts(page)) ===
 		JSON.stringify(by_name(api_hosts.filter(h => h.status == 1).map(h => h.name))));
-	await selectZ(page, 'hoststree-filter-status', -1);
+	await selectRadio(page, 'filter_status', -1);
 
 	// Maintenance + persistence in the profile.
-	await selectZ(page, 'hoststree-filter-maintenance', 1);
+	await selectRadio(page, 'filter_maintenance', 1);
 	await page.waitForTimeout(300);
 	const in_maintenance = by_name(api_hosts.filter(h => h.maintenance_status == 1).map(h => h.name));
 	check('maintenance filter shows hosts in maintenance',
@@ -702,11 +710,28 @@ async function filters(browser) {
 	await page.waitForSelector('#hoststree .hoststree-root');
 	check('filter is restored from the profile after reload',
 		JSON.stringify(await shownHosts(page)) === JSON.stringify(in_maintenance)
-			&& await page.locator('z-select#hoststree-filter-maintenance').evaluate(el => el.value) === '1');
+			&& await page.locator('input[name="filter_maintenance"][value="1"]').isChecked());
+
+	const url_before = page.url();
+	await page.press('#hoststree-filter-search', 'Enter');
+	await page.click('.js-hoststree-filter-apply');
+	await page.waitForTimeout(500);
+	check('Enter and Apply filter without reloading the page',
+		page.url() === url_before && JSON.stringify(await shownHosts(page)) === JSON.stringify(in_maintenance));
 
 	await page.click('.js-hoststree-filter-reset');
 	check('Reset clears every filter',
-		(await page.locator('#hoststree-filter-summary').innerText()) === `${api_hosts.length} hosts`);
+		(await page.locator('#hoststree-filter-summary').innerText()) === `${api_hosts.length} hosts`
+			&& await page.locator('input[name="filter_maintenance"][value="-1"]').isChecked());
+
+	// The filter tab can be collapsed; the state is saved.
+	await page.click('#hoststree-filter .filter-trigger');
+	await waitFilterSaved(page);
+	await page.reload();
+	await page.waitForSelector('#hoststree .hoststree-root');
+	check('collapsed filter tab is restored after reload', await page.locator('#hoststree-filter-search').isHidden());
+	await page.click('#hoststree-filter .filter-trigger');
+	await waitFilterSaved(page);
 	await waitFilterSaved(page);
 
 	// Endpoint validation and CSRF.
@@ -826,9 +851,7 @@ async function phase3(browser) {
 	const {context, page, errors} = await newSession(browser, USERS.admin);
 	await openTree(page);
 
-	if (await page.locator('.js-hoststree-filter-reset').isEnabled()) {
-		await page.click('.js-hoststree-filter-reset');
-	}
+	await page.click('.js-hoststree-filter-reset');
 
 	await page.click('.js-hoststree-expand-all');
 
@@ -1033,9 +1056,7 @@ async function phase4(browser) {
 
 	await openTree(page);
 
-	if (await page.locator('.js-hoststree-filter-reset').isEnabled()) {
-		await page.click('.js-hoststree-filter-reset');
-	}
+	await page.click('.js-hoststree-filter-reset');
 
 	// Selection.
 	await showOnly(page, 'Milano/LAN/Server', 'Milano/WiFi/AP', 'Roma/LAN');
@@ -1244,18 +1265,17 @@ async function phase4(browser) {
 	const hint = await page.locator('.hintbox-wrap, .overlay-dialogue.wordbreak').last().innerText().catch(() => '');
 	check('badge hint shows acknowledged problems', hint.includes('Average: 1 (1 acknowledged)'), hint);
 
-	await selectZ(page, 'hoststree-filter-acknowledgement', '1');
+	await page.click('label[for="hoststree-filter-acknowledgement"]');
 	await page.waitForTimeout(300);
 	check('"Unacknowledged only" counts unacknowledged problems (mi-srv-02: Warning 1 only)',
 		JSON.stringify(await tileOf(page, 'mi-srv-02').locator('.hoststree-badge').allInnerTexts()) === '["1"]'
 			&& await tileOf(page, 'mi-srv-02').evaluate(el => el.dataset.severity === '2'));
 	check('badge link opens Problems with unacknowledged problems only',
 		(await tileOf(page, 'mi-srv-02').locator('a.hoststree-badges').getAttribute('href')).includes('acknowledgement_status=1'));
-	check('Reset is enabled by the acknowledgement option', await page.locator('.js-hoststree-filter-reset').isEnabled());
 	await page.waitForTimeout(900);
 	await openTree(page);
 	check('acknowledgement option is saved in the profile',
-		(await page.locator('#hoststree-filter-acknowledgement').getAttribute('value')) === '1');
+		await page.locator('#hoststree-filter-acknowledgement').isChecked());
 	await page.click('.js-hoststree-filter-reset');
 	await page.waitForTimeout(900);
 	await api('event.acknowledge', {eventids: average.eventid, action: 16}, token);

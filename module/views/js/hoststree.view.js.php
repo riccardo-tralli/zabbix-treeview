@@ -8,12 +8,10 @@
 <script>
 	const view = new class {
 
-		static FILTER_SELECTS = {
-			severity: 'hoststree-filter-severity',
-			status: 'hoststree-filter-status',
-			maintenance: 'hoststree-filter-maintenance',
-			acknowledgement: 'hoststree-filter-acknowledgement'
-		};
+		/**
+		 * Whether the filter tab is open (1) or collapsed (0), saved with the filter.
+		 */
+		#filter_active = 1;
 
 		/** @type {CHostsTree} */
 		#tree = null;
@@ -37,6 +35,10 @@
 				csrf_tokens}) {
 			this.#csrf_tokens = csrf_tokens;
 			this.#tag = tag;
+			this.#filter_active = filter.active ?? 1;
+
+			const {active, ...tree_filter} = filter;
+
 			this.#refresh_interval = refresh_interval * 1000;
 
 			const container = document.getElementById('hoststree');
@@ -56,8 +58,8 @@
 			);
 			container.addEventListener(CHostsTree.EVENT_FOLDER_ACTION, e => this.#onFolderAction(e.detail));
 
-			this.#tree = new CHostsTree(container, {tree, hosts, expanded, severities, filter, editable, show_suppressed,
-				tag
+			this.#tree = new CHostsTree(container, {tree, hosts, expanded, severities, filter: tree_filter, editable,
+				show_suppressed, tag
 			});
 
 			this.#initFilter();
@@ -656,6 +658,7 @@
 		// Filter.
 
 		#initFilter() {
+			const form = document.querySelector('#hoststree-filter form');
 			const search = document.getElementById('hoststree-filter-search');
 
 			search.addEventListener('input', () => {
@@ -669,37 +672,55 @@
 					search.value = '';
 					this.#applyFilter();
 				}
-				else if (e.key === 'Enter') {
-					e.preventDefault();
-					clearTimeout(this.#filter_timeout);
+			});
+
+			// Apply and Enter filter the loaded tree right away instead of reloading the page.
+			form.addEventListener('submit', e => {
+				e.preventDefault();
+				clearTimeout(this.#filter_timeout);
+				this.#applyFilter();
+			});
+
+			form.addEventListener('change', e => {
+				if (e.target !== search) {
 					this.#applyFilter();
 				}
 			});
 
-			for (const id of Object.values(view.constructor.FILTER_SELECTS)) {
-				document.getElementById(id).addEventListener('change', () => this.#applyFilter());
-			}
+			// z-select fires "change" on itself, outside the native form events of some versions.
+			document.getElementById('hoststree-filter-severity').addEventListener('change', () => this.#applyFilter());
 
 			document.querySelector('.js-hoststree-filter-reset').addEventListener('click', () => {
 				search.value = '';
+				document.getElementById('hoststree-filter-severity').value = String(CHostsTree.FILTER_DEFAULTS.severity);
 
-				for (const [key, id] of Object.entries(view.constructor.FILTER_SELECTS)) {
-					document.getElementById(id).value = String(CHostsTree.FILTER_DEFAULTS[key]);
+				for (const name of ['filter_status', 'filter_maintenance']) {
+					form.querySelector(`input[name="${name}"][value="-1"]`).checked = true;
 				}
+
+				document.getElementById('hoststree-filter-acknowledgement').checked = false;
 
 				this.#applyFilter();
 				search.focus();
 			});
+
+			// Remember whether the filter tab is open (CFilter uses jQuery UI tabs).
+			jQuery('#hoststree-filter').on('tabsactivate', (e, ui) => {
+				this.#filter_active = ui.newPanel.length ? 1 : 0;
+				this.#scheduleFilterSave(this.#tree.getFilter());
+			});
 		}
 
 		#readFilter() {
-			const filter = {search: document.getElementById('hoststree-filter-search').value.trim()};
+			const form = document.querySelector('#hoststree-filter form');
 
-			for (const [key, id] of Object.entries(view.constructor.FILTER_SELECTS)) {
-				filter[key] = Number(document.getElementById(id).value);
-			}
-
-			return filter;
+			return {
+				search: document.getElementById('hoststree-filter-search').value.trim(),
+				severity: Number(document.getElementById('hoststree-filter-severity').value),
+				status: Number(form.querySelector('input[name="filter_status"]:checked').value),
+				maintenance: Number(form.querySelector('input[name="filter_maintenance"]:checked').value),
+				acknowledgement: document.getElementById('hoststree-filter-acknowledgement').checked ? 1 : 0
+			};
 		}
 
 		#applyFilter() {
@@ -710,7 +731,10 @@
 			}
 
 			this.#tree.setFilter(filter);
+			this.#scheduleFilterSave(filter);
+		}
 
+		#scheduleFilterSave(filter) {
 			clearTimeout(this.#filter_save_timeout);
 			this.#filter_save_timeout = setTimeout(() => this.#saveFilter(filter), 500);
 		}
@@ -723,21 +747,20 @@
 				filter_severity: filter.severity,
 				filter_status: filter.status,
 				filter_maintenance: filter.maintenance,
-				filter_acknowledgement: filter.acknowledgement
+				filter_acknowledgement: filter.acknowledgement,
+				filter_active: this.#filter_active
 			});
 
 			this.#post(action, body).catch(error => this.#showError(error));
 		}
 
-		#updateFilterSummary({shown, total, filtering, modified}) {
+		#updateFilterSummary({shown, total, filtering}) {
 			const summary = document.getElementById('hoststree-filter-summary');
-			const reset = document.querySelector('.js-hoststree-filter-reset');
 
 			summary.textContent = filtering
 				? sprintf(<?= json_encode(_('%1$s of %2$s hosts')) ?>, shown, total)
 				: sprintf(<?= json_encode(_('%1$s hosts')) ?>, total);
 			summary.classList.toggle('is-filtered', filtering);
-			reset.disabled = !modified;
 		}
 
 		#openSettings(trigger_element) {

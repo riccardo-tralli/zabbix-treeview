@@ -146,10 +146,17 @@ The e2e suite raises/resolves problems itself and resets the module config to `{
 - While filtering: all folders open, user closes go to `#filter_collapsed` (reset on filter change), no
   `hoststree:toggle` → saved expanded state untouched. Badges/counts are computed on the filtered tree;
   counts show `filtered/total` using `#total_counts` from the full tree.
-- Profile: `web.hoststree.filter.{search,severity,status,maintenance,acknowledgement}`; default values are deleted.
+- Markup: Zabbix `CFilter` (id `hoststree-filter`, one tab, `hideFilterButtons()`, own Apply/Reset footer) with two
+  `CFormGrid` columns: Name (text), Minimum severity (CSelect) | Status, Maintenance (`CRadioButtonList` modern =
+  horizontal selector), Unacknowledged only (CCheckBox). The `zbx_filter` form submit is prevented: Apply/Enter
+  filter client-side; Reset is always enabled, like Zabbix filters.
+- Profile: `web.hoststree.filter.{search,severity,status,maintenance,acknowledgement,active}`; default values are
+  deleted. `active` = filter tab open (default 1), saved on jQuery UI `tabsactivate`: `CFilter::setProfile()` cannot
+  be used because `profile.update` whitelists its idx values.
 - `acknowledgement` (0 all, 1 unacknowledged only) changes counts only: it is not part of `isFiltering()` (no
-  auto-expand) but enables Reset (`modified` in the render event).
-- `hoststree:render` event carries `{shown, total, filtering, modified}` for the summary and the Reset button.
+  auto-expand).
+- `hoststree:render` event carries `{shown, total, filtering, modified}` for the summary ("N of M hosts" in the
+  toolbar).
 
 ## Drag & drop
 

@@ -19,27 +19,7 @@
 	--hoststree-selected-bg: rgba(31, 135, 227, 0.16);
 }
 
-/* ---- Filter bar ------------------------------------------------------------------------------------------------ */
-
-.hoststree-filter {
-	display: flex;
-	flex-wrap: wrap;
-	align-items: center;
-	gap: 8px 16px;
-	padding-bottom: 10px;
-	margin-bottom: 8px;
-	border-bottom: 1px solid var(--hoststree-border-soft);
-}
-
-.hoststree-filter-field {
-	display: flex;
-	align-items: center;
-	white-space: nowrap;
-}
-
-.hoststree-filter label {
-	margin-right: 6px;
-}
+/* ---- Filter (Zabbix CFilter above the tree) and toolbar ------------------------------------------------------ */
 
 .hoststree-filter-summary {
 	margin-left: auto;
@@ -72,7 +52,6 @@
 }
 
 .hoststree-updated {
-	margin-left: auto;
 	white-space: nowrap;
 }
 
