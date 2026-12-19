@@ -373,15 +373,24 @@ async function phase2(browser) {
 
 	const tile = name => page.locator('.hoststree-host', {has: page.locator('.hoststree-host-name', {hasText: name})})
 		.first();
-	check('host tile coloured with its worst severity (mi-srv-02 = Average)',
-		await tile('mi-srv-02').evaluate(el => el.dataset.severity === '3' && el.classList.contains('average-bg')));
+	check('host tile is not coloured, its badge carries the severity (mi-srv-02 = Average)',
+		await tile('mi-srv-02').evaluate(el => el.dataset.severity === '3' && !el.classList.contains('average-bg')));
+	check('folder names are not coloured', await page.locator('.hoststree-folder-name[class*="-bg"]').count() === 0);
+	check('badges use the Zabbix joined badge style (problem-icon-link, white text, no gap)',
+		await page.locator('.hoststree-folder[data-path="Milano"] > .hoststree-row .hoststree-badges').evaluate(el => {
+			const items = [...el.querySelectorAll('.problem-icon-list-item')];
+			const gap = items.length > 1
+				? items[1].getBoundingClientRect().left - items[0].getBoundingClientRect().right : 0;
+			return el.classList.contains('problem-icon-link') && items.length === 5 && Math.abs(gap) < 0.5
+				&& getComputedStyle(items[0]).color === 'rgb(255, 255, 255)';
+		}));
 	check('host badges list each severity (mi-srv-02: Average 1, Warning 1)',
 		JSON.stringify(await tile('mi-srv-02').locator('.hoststree-badge').allInnerTexts()) === '["1","1"]');
 	check('host badges link to Monitoring → Problems for the host',
 		(await tile('mi-srv-02').locator('a.hoststree-badges').getAttribute('href')).includes('action=problem.view'));
-	check('disabled host is grey and uncoloured (mi-prn-02)',
+	check('disabled host is grey and has no badge (mi-prn-02)',
 		await tile('mi-prn-02').evaluate(el => el.classList.contains('is-disabled')
-			&& !el.classList.contains('hoststree-has-problems')));
+			&& el.querySelector('.hoststree-badges') === null));
 	check('host in maintenance shows the wrench icon (rm-srv-03)',
 		await tile('rm-srv-03').locator('.hoststree-maintenance').count() === 1);
 	check('suppressed problem of the host in maintenance is not counted by default',
@@ -390,9 +399,6 @@ async function phase2(browser) {
 	await tile('mi-srv-02').locator('.hoststree-badges').hover();
 	const hint = await page.locator('.hintbox-wrap, .overlay-dialogue.wordbreak').last().innerText().catch(() => '');
 	check('badge hint shows severity names', hint.includes('Average: 1') && hint.includes('Warning: 1'), hint);
-	check('hovered tile keeps its severity colour', await tile('mi-srv-02').evaluate(el =>
-		getComputedStyle(el).backgroundColor === getComputedStyle(document.querySelector('.hoststree-folder-name.average-bg')
-			?? el).backgroundColor));
 
 	await shot(page, 'severities');
 
