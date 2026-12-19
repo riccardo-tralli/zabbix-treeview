@@ -27,8 +27,8 @@ module/                 the Zabbix module (mounted as /usr/share/zabbix/modules/
   views/                hoststree.view.php + js/*.js.php (inlined: CHostsTree component, page `view`)
   assets/css/           hoststree.css (added by the view, not by the manifest)
 docker-compose.yml      local Zabbix 8.0 stack (postgres + server + web)
-scripts/                seed data / problem generator (API + zabbix_sender)
-tests/                  run-unit.sh (PHP, php:cli container), e2e.mjs (Playwright + API + PHP log)
+scripts/                seed data / problem generator (API + zabbix_sender), perf.py (10k hosts benchmark data)
+tests/                  run-unit.sh (PHP, php:cli container), e2e.mjs (Playwright + API + PHP log), perf.mjs
 docs/screenshots/       README screenshots (`node tests/e2e.mjs --screenshots`)
 .ref/zabbix/ui          Zabbix release/8.0 frontend sources, reference only (gitignored)
 ```
@@ -106,8 +106,12 @@ The e2e suite raises/resolves problems itself and resets the module config to `{
   maintenance_status, maintenance_type, problems: [6 counts], unacknowledged: [6 counts], severity: -1..5}}}`.
   Folder aggregation (distinct hosts, counts, worst severity) is done in JS (`CHostsTree.#getFolderStats`);
   disabled hosts never count. The JS recomputes severity from `problems` or `unacknowledged` (`#hostProblems`).
-- Refresh = `HostsTreeData::get()`: exactly one `host.get` (selectTags, selectTriggers) + one `problem.get`
-  (`suppressed: false` unless configured).
+- Refresh = `HostsTreeData::get()`: `host.get` (selectTags) + `problem.get` (`suppressed: false` unless configured)
+  + `trigger.get` (problem triggerids, selectHosts) when there are problems. Do not go back to `host.get
+  selectTriggers`: 1.3 s vs 0.1 s with 10k hosts / 60k triggers (`tests/perf.mjs`).
+- Payload omits defaults (`maintenance_*` when 0, `problems` without problems, `unacknowledged` when equal to
+  `problems`); `CHostsTree.setData()` fills them in. JS constants: use `<?= PHP_CONST ?>` when a JS define may be
+  missing in 8.0.0 (e.g. `HOST_MAINTENANCE_STATUS_OFF` is not defined there).
 - Module config: DB `module.config` **replaces** manifest `config` entirely (empty `{}` after module.create),
   so every getter in Module.php must keep its own default.
 - Profile: `web.hoststree.expanded` (array of paths, PROFILE_TYPE_STR) + `web.hoststree.expanded.saved`

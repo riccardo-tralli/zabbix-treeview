@@ -22,8 +22,8 @@ Hosts without the tag are grouped under **Unclassified**.
   options.
 - Disabled hosts are greyed out (dashed tile, their problems are not counted); hosts in maintenance show the
   wrench icon. Problems suppressed by maintenance are not counted unless enabled in the settings.
-- **AJAX refresh**: hosts and problems are reloaded periodically with a single request (one `host.get` and one
-  `problem.get` on the server) without losing the expanded folders. Polling pauses in background tabs and resumes
+- **AJAX refresh**: hosts and problems are reloaded periodically with a single request (a fixed number of API
+  calls on the server, see *Performance*) without losing the expanded folders. Polling pauses in background tabs and resumes
   when the tab is visible again; failures are reported with a clear message and the "Updated" time turns red.
 - **Search and filters** above the tree:
   - search by host name or folder name (case-insensitive, matches highlighted); a matching folder shows all
@@ -132,13 +132,28 @@ through the API, for example:
   path when the folder has more than 50 sub-folders (which can also match lookalike names). Tag values with extra
   spaces around the separators (`Milano / LAN`) are shown in the tree but not matched by these "equals" filters.
 
-### Performance note
+### Performance
 
-`problem.get` cannot return hosts, so problems are matched to hosts through the trigger IDs returned by
-`host.get` (`selectTriggers: ["triggerid"]`). This keeps a refresh at exactly two API calls (the page load adds one `host.get` with `editable: true` for
-Admin users, to know which tiles are draggable); on installations
-with a very large number of triggers per host the `host.get` result grows accordingly (it stays on the server,
-only aggregated counts are sent to the browser).
+A refresh makes three API calls whatever the number of hosts: `host.get` (with tags), `problem.get` and
+`trigger.get` on the triggers of the active problems only, to find their hosts (`problem.get` cannot return hosts;
+the third call is skipped when there are no problems). The page load adds one `host.get` with `editable: true` for
+Admin users, to know which tiles can be moved. Filtering, search and folder statistics run in the browser.
+
+Measured on the development stack (laptop, Docker) with 10 031 hosts, 1 245 folders, 63 850 triggers
+(`tests/perf.mjs`, medians):
+
+| | 1 012 problems | 6 904 problems |
+|---|---|---|
+| Page load until the tree is shown (Super admin) | 140 ms | 284 ms |
+| Refresh request (server + transfer), JSON size | 92 ms, 787 KiB | 229 ms, 920 KiB |
+| Refresh as an Admin user with partial permissions | 159 ms | – |
+| Expand all (10 031 tiles) / collapse all | 139 ms / 13 ms | 210 ms / 17 ms |
+| Search | 6 ms | – |
+| Rename a folder with 484 hosts / move 200 selected hosts | 83 ms / 41 ms | – |
+
+Selecting the trigger IDs of every host instead (`host.get` with `selectTriggers`) took 1.3 s per refresh on the
+same data. The official frontend image compresses only `text/html` and `text/plain`: adding `application/json`
+to nginx `gzip_types` shrinks the refresh response to a fraction of its size.
 
 ## Development
 
@@ -162,6 +177,14 @@ Tests:
 ```sh
 tests/run-unit.sh                    # PHP unit tests (php:cli container)
 cd tests && npm install && node e2e.mjs [--screenshots]   # API + headless browser + PHP log checks
+```
+
+Benchmark on a large installation:
+
+```sh
+python3 scripts/perf.py create       # 10 000 hosts in "Perf hosts", 1 000 problems
+cd tests && node perf.mjs
+python3 scripts/perf.py clean && python3 scripts/seed.py
 ```
 
 See [CLAUDE.md](CLAUDE.md) for architecture notes and conventions.
