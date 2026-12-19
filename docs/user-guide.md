@@ -23,6 +23,9 @@ How the **Monitoring → Hosts tree** page works. For installation and configura
 - **Problem badges** on hosts and folders, in the same style as Monitoring → Hosts: one badge split into coloured
   segments with the number of active problems per severity, worst first. Colours and names follow
   *Administration → General → Trigger displaying options*.
+- Problems are counted like Monitoring → Hosts does: symptom problems, problems of triggers that depend on another
+  trigger in problem state and problems of disabled triggers or items are left out (Monitoring → Problems still
+  lists them).
 - A folder's badge sums all hosts below it (each host counted once) and is shown only while the folder is closed:
   when it is open, the problems are already visible on its hosts and sub-folders.
 - Hover a badge for the severity names and how many problems are acknowledged; click it to open

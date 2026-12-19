@@ -11,6 +11,9 @@ use API;
  * problems, trigger.get on the triggers of those problems only, to find their hosts (problem.get cannot return
  * hosts). Selecting the trigger IDs of every host instead (host.get selectTriggers) costs much more on large
  * installations: about 1.3 s instead of 0.1 s for 10 000 hosts with 60 000 triggers.
+ *
+ * Problems are counted like Monitoring → Hosts does: no symptom problems, and only problems of monitored triggers
+ * (enabled trigger, items and hosts) that do not depend on another trigger in problem state.
  */
 class HostsTreeData {
 
@@ -45,7 +48,8 @@ class HostsTreeData {
 			$options = [
 				'output' => ['objectid', 'severity', 'acknowledged'],
 				'source' => EVENT_SOURCE_TRIGGERS,
-				'object' => EVENT_OBJECT_TRIGGER
+				'object' => EVENT_OBJECT_TRIGGER,
+				'symptom' => false
 			];
 
 			if (!$show_suppressed) {
@@ -65,6 +69,8 @@ class HostsTreeData {
 					'output' => ['triggerid'],
 					'selectHosts' => ['hostid'],
 					'triggerids' => $triggerids,
+					'monitored' => true,
+					'skipDependent' => true,
 					'preservekeys' => true
 				]);
 

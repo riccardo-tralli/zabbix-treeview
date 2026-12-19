@@ -127,7 +127,10 @@ The e2e suite raises/resolves problems itself and resets the module config to `{
   Folder aggregation (distinct hosts, counts, worst severity) is done in JS (`CHostsTree.#getFolderStats`);
   disabled hosts never count. The JS recomputes severity from `problems` or `unacknowledged` (`#hostProblems`).
 - Refresh = `HostsTreeData::get()`: `host.get` (selectTags) + `problem.get` (`suppressed: false` unless configured)
-  + `trigger.get` (problem triggerids, selectHosts) when there are problems. Do not go back to `host.get
+  + `trigger.get` (problem triggerids, selectHosts) when there are problems. Counting = Monitoring → Hosts
+  (`CControllerHost`): `problem.get symptom: false`, `trigger.get monitored + skipDependent` (applied to the problem
+  triggers: skipDependent checks each trigger's own dependencies). A dependent trigger only has an open problem if it
+  fired before its dependency (the server does not raise it afterwards). Do not go back to `host.get
   selectTriggers`: 1.3 s vs 0.1 s with 10k hosts / 60k triggers (`tests/perf.mjs`).
 - Payload omits defaults (`maintenance_*` when 0, `problems` without problems, `unacknowledged` when equal to
   `problems`); `CHostsTree.setData()` fills them in. JS constants: use `<?= PHP_CONST ?>` when a JS define may be
