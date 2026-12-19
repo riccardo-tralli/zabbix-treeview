@@ -4,7 +4,7 @@ Adds **Monitoring → Hosts tree** to the Zabbix frontend: hosts are shown in co
 from a host tag. A host tagged `tree = Milano/LAN/Server` appears in the folder *Milano › LAN › Server*.
 Hosts without the tag are grouped under **Unclassified**.
 
-![Hosts tree](docs/screenshots/tree.png)
+![Hosts tree](docs/screenshots/severities.png)
 
 ## Features
 
@@ -13,6 +13,16 @@ Hosts without the tag are grouped under **Unclassified**.
 - Real tree layout: square **+ / −** expanders and dashed connector lines show the hierarchy; the hosts of a
   folder are shown as tiles side by side, above its sub-folders.
 - Folders sorted naturally (case-insensitive); each folder shows the number of hosts below it.
+- **Problem colours**: every host tile and folder takes the colour of the worst active problem; folders inherit
+  the worst severity found anywhere below them. Colours and severity names follow Administration → General →
+  Trigger displaying options.
+- **Badges** with the number of problems per severity on folders and hosts (hover for severity names; on a host,
+  click to open Monitoring → Problems filtered by that host).
+- Disabled hosts are greyed out (dashed tile, their problems are not counted); hosts in maintenance show the
+  wrench icon. Problems suppressed by maintenance are not counted unless enabled in the settings.
+- **AJAX refresh**: hosts and problems are reloaded periodically with a single request (one `host.get` and one
+  `problem.get` on the server) without losing the expanded folders. Polling pauses in background tabs and resumes
+  when the tab is visible again; failures are reported with a clear message and the "Updated" time turns red.
 - Expanded/collapsed folders are saved in the user profile, so the tree reopens the way you left it.
   Until you change anything, top-level folders are expanded.
 - **Expand all** / **Collapse all**, kiosk mode.
@@ -46,18 +56,30 @@ allowed or denied per role (Users → User roles → Access to modules).
 
 ## Configuration
 
-Settings live in the module configuration (`module.config` in the database, defaults in `manifest.json`):
+Super admins configure the module with the **gear button** on the Hosts tree page:
 
-| Key | Default | Description |
-|---|---|---|
-| `tag` | `tree` | Host tag whose value is the folder path |
+![Settings](docs/screenshots/settings.png)
 
-Change it through the API (`module.update` as Super admin), for example:
+| Setting | Config key | Default | Description |
+|---|---|---|---|
+| Tag name | `tag` | `tree` | Host tag whose value is the folder path |
+| Refresh interval | `refresh_interval` | `0` | Seconds between refreshes (10, 30, 60, 120, 300, 600, 900); `0` uses the refresh setting of each user's profile |
+| Count suppressed problems | `show_suppressed` | `0` | Also count problems suppressed by maintenance |
+
+The values are stored in the module configuration in the database (`module.update`), so they can also be set
+through the API, for example:
 
 ```json
 {"jsonrpc": "2.0", "method": "module.update", "id": 1,
- "params": {"moduleid": "<id>", "config": {"tag": "location"}}}
+ "params": {"moduleid": "<id>", "config": {"tag": "location", "refresh_interval": 60, "show_suppressed": 0}}}
 ```
+
+### Performance note
+
+`problem.get` cannot return hosts, so problems are matched to hosts through the trigger IDs returned by
+`host.get` (`selectTriggers: ["triggerid"]`). This keeps a refresh at exactly two API calls; on installations
+with a very large number of triggers per host the `host.get` result grows accordingly (it stays on the server,
+only aggregated counts are sent to the browser).
 
 ## Development
 

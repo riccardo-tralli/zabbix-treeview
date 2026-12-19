@@ -6,17 +6,18 @@ a host tag (default `tree`, path separator `/`). All UI text, code and commits a
 ## Status
 
 - [x] Phase 1 – read-only tree (menu, tag tree, Unclassified, profile state, host menu)
-- [ ] Phase 2 – severity colours, badges, AJAX refresh
+- [x] Phase 2 – severity colours, badges, disabled/maintenance, AJAX refresh, settings dialog
 - [ ] Phase 3 – drag & drop (host.update of the tag)
 
 ## Repository layout
 
 ```
 module/                 the Zabbix module (mounted as /usr/share/zabbix/modules/hoststree)
-  manifest.json         id hoststree, namespace HostsTree, actions, config defaults (tag)
-  Module.php            menu entry, getTreeTag()
-  actions/              controllers: HostsTreeView (page), HostsTreeStateUpdate (profile, JSON)
-  includes/             TreeBuilder (pure, unit-tested), HostsTreeData (API), TreeState (CProfile)
+  manifest.json         id hoststree, namespace HostsTree, actions, config defaults
+  Module.php            menu entry, config getters (tag, refresh interval, show suppressed)
+  actions/              HostsTreeView (page), HostsTreeViewRefresh (JSON, GET), HostsTreeStateUpdate (profile),
+                        HostsTreeSettingsEdit/Update (popup, Super admin, module.update via setConfig)
+  includes/             TreeBuilder, ProblemAggregator (pure, unit-tested), HostsTreeData (API), TreeState (CProfile)
   views/                hoststree.view.php + js/*.js.php (inlined: CHostsTree component, page `view`)
   assets/css/           hoststree.css (added by the view, not by the manifest)
 docker-compose.yml      local Zabbix 8.0 stack (postgres + server + web)
@@ -69,6 +70,9 @@ tests/run-unit.sh
 cd tests && npm install && node e2e.mjs            # must end with "0 failed"
 ```
 
+`zabbix_sender` exits with 2 when some values are rejected (items of the disabled host); problems.sh accepts it.
+The e2e suite raises/resolves problems itself and resets the module config to `{}` at the end.
+
 `seed.py` is idempotent and resets the hosts' tree tags (useful after drag & drop tests).
 
 ## Zabbix 8.0 frontend facts used by the module
@@ -92,12 +96,24 @@ cd tests && npm install && node e2e.mjs            # must end with "0 failed"
 ## Data model
 
 - Folder key = normalized path (`TreeBuilder::normalizePath`); Unclassified key = `/` (cannot collide).
-- Payload to JS: `{tree: {name, path, unclassified, folders[], hostids[]}, hosts: {hostid: {...}}}`.
+- Payload to JS: `{tree: {name, path, unclassified, folders[], hostids[]}, hosts: {hostid: {hostid, name, status,
+  maintenance_status, maintenance_type, problems: [6 counts], severity: -1..5}}}`. Folder aggregation (distinct
+  hosts, counts, worst severity) is done in JS (`CHostsTree.#getFolderStats`); disabled hosts never count.
+- Refresh = `HostsTreeData::get()`: exactly one `host.get` (selectTags, selectTriggers) + one `problem.get`
+  (`suppressed: false` unless configured).
+- Module config: DB `module.config` **replaces** manifest `config` entirely (empty `{}` after module.create),
+  so every getter in Module.php must keep its own default.
 - Profile: `web.hoststree.expanded` (array of paths, PROFILE_TYPE_STR) + `web.hoststree.expanded.saved`
   (int flag; absent → top-level folders expanded by default).
 
 ## UI notes
 
+- Severity colours: Zabbix global classes `na-bg … disaster-bg` (from `CSeverityHelper::getStyle`) on tiles and
+  folder names; badges use `problem-icon-list-item status-*-bg`. Selectors more specific than those classes
+  (e.g. `:hover`) must exclude `.hoststree-has-problems`, or they override the colour.
+- Hints: `data-hintbox`, `data-hintbox-static`, `data-hintbox-html|contents`; `hintBox.deleteAll()` on re-render.
+- Settings dialog: `PopUp('hoststree.settings.edit', {}, {dialogueid: 'hoststree-settings'})`; the overlay turns
+  Enter into a click on the `isSubmit` button, so do not add a form submit listener.
 - Markup: nested `ul.hoststree-list > li.hoststree-node` (`.hoststree-folder` with `.hoststree-row`, or
   `.hoststree-hosts` holding `.hoststree-tiles > .hoststree-host` tiles). Hosts of a folder come first,
   then sub-folders. Connector lines are `::before`/`::after` on nested nodes, joined at `--hoststree-joint`.
