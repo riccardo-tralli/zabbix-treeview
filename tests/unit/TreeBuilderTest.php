@@ -90,5 +90,14 @@ check('numeric folder path', '2024/9', $tree['folders'][0]['folders'][0]['path']
 $empty = TreeBuilder::build([], 'tree');
 check('no hosts: no folders', [], $empty['folders']);
 
+$with_extra = TreeBuilder::build([['hostid' => '1', 'name' => 'a', 'tags' => [['tag' => 'tree', 'value' => 'Milano']]]],
+	'tree', ['Milano/New', 'Roma/Empty/Deep', ' bad / path ', '']
+);
+check('extra paths add empty folders with their parents', ['Milano', 'Roma'], names($with_extra['folders']));
+check('extra path inside an existing folder', ['Milano/New'], array_column($with_extra['folders'][0]['folders'], 'path'));
+check('extra folders have no hosts', [[], []],
+	[$with_extra['folders'][1]['hostids'], $with_extra['folders'][1]['folders'][0]['folders'][0]['hostids']]
+);
+
 echo "\n".($count - $failures)."/$count passed\n";
 exit($failures > 0 ? 1 : 0);

@@ -104,5 +104,45 @@ check('automatic folder tag cannot be moved', TagMover::ERROR_AUTOMATIC_TAG,
 	error_code(fn() => TagMover::move([tag('tree', 'Milano', ZBX_TAG_AUTOMATIC)], 'tree', 'Milano', 'Roma'))
 );
 
+// moveFolder: rename / move a whole folder.
+$tags = [tag('tree', 'Milano/LAN'), tag('tree', ' Milano / LAN / Server '), tag('tree', 'Milanese'), tag('env', 'prod')];
+
+check('moveFolder replaces the prefix of the folder and its sub-folders, keeps lookalike names',
+	[['tag' => 'tree', 'value' => 'Roma/LAN'], ['tag' => 'tree', 'value' => 'Roma/LAN/Server'],
+		['tag' => 'tree', 'value' => 'Milanese'], ['tag' => 'env', 'value' => 'prod']],
+	TagMover::moveFolder($tags, 'tree', 'Milano', 'Roma')
+);
+check('moveFolder into another folder',
+	[['tag' => 'tree', 'value' => 'Roma/Milano/LAN']],
+	TagMover::moveFolder([tag('tree', 'Milano/LAN')], 'tree', 'Milano', 'Roma/Milano')
+);
+check('moveFolder merges with an existing folder without duplicates',
+	[['tag' => 'tree', 'value' => 'Roma']],
+	TagMover::moveFolder([tag('tree', 'Roma'), tag('tree', 'Milano')], 'tree', 'Milano', 'Roma')
+);
+check('moveFolder merge keeps one tag when the existing one comes later',
+	[['tag' => 'tree', 'value' => 'Roma']],
+	TagMover::moveFolder([tag('tree', 'Milano'), tag('tree', 'Roma')], 'tree', 'Milano', 'Roma')
+);
+check('moveFolder keeps automatic tags out of the result',
+	[['tag' => 'tree', 'value' => 'Roma']],
+	TagMover::moveFolder([tag('tree', 'Milano'), tag('os', 'linux', ZBX_TAG_AUTOMATIC)], 'tree', 'Milano', 'Roma')
+);
+check('moveFolder into itself is rejected', TagMover::ERROR_INTO_ITSELF,
+	error_code(fn() => TagMover::moveFolder($tags, 'tree', 'Milano', 'Milano/LAN/New'))
+);
+check('moveFolder to the same path is rejected', TagMover::ERROR_SAME_FOLDER,
+	error_code(fn() => TagMover::moveFolder($tags, 'tree', 'Milano', 'Milano'))
+);
+check('moveFolder of a host outside the folder is rejected', TagMover::ERROR_NOT_IN_SOURCE,
+	error_code(fn() => TagMover::moveFolder([tag('tree', 'Milanese')], 'tree', 'Milano', 'Roma'))
+);
+check('moveFolder with an automatic tag inside the folder is rejected', TagMover::ERROR_AUTOMATIC_TAG,
+	error_code(fn() => TagMover::moveFolder([tag('tree', 'Milano/LAN', ZBX_TAG_AUTOMATIC)], 'tree', 'Milano', 'Roma'))
+);
+check('isInside', [true, false, false],
+	[TagMover::isInside('Milano/LAN', 'Milano'), TagMover::isInside('Milano', 'Milano'), TagMover::isInside('Milanese', 'Milano')]
+);
+
 echo "\n".($count - $failures)."/$count passed\n";
 exit($failures > 0 ? 1 : 0);
