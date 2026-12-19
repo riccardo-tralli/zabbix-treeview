@@ -109,11 +109,55 @@ async function resetState(page) {
 	await page.waitForTimeout(700);
 }
 
-async function shot(page, name) {
-	if (SCREENSHOTS) {
-		mkdirSync(SHOT_DIR, {recursive: true});
-		await page.screenshot({path: `${SHOT_DIR}${name}.png`});
+/**
+ * Screenshot for the docs, cropped to the union of the given elements (selectors or locators) plus a margin.
+ *
+ * @param {Page}   page
+ * @param {string} name
+ * @param {Array}  targets
+ * @param {Object} options  {width: max width of the page content while capturing, max_height, pad, pad_bottom}
+ */
+async function shot(page, name, targets, {width = 760, max_height = 560, pad = 12, pad_bottom = pad} = {}) {
+	if (!SCREENSHOTS) {
+		return;
 	}
+
+	mkdirSync(SHOT_DIR, {recursive: true});
+
+	// Narrow the page content so that the crop is not mostly empty space; let dialogs finish their animation.
+	const style = await page.addStyleTag({
+		content: `.hoststree-wrapper, #hoststree-filter { max-width: ${width}px; }`
+	});
+	await page.waitForTimeout(400);
+
+	const boxes = [];
+
+	for (const target of targets) {
+		const locator = typeof target === 'string' ? page.locator(target) : target;
+
+		for (const item of await locator.all()) {
+			const box = await item.isVisible() ? await item.boundingBox() : null;
+
+			if (box !== null && box.width > 0) {
+				boxes.push(box);
+			}
+		}
+	}
+
+	if (boxes.length == 0) {
+		throw new Error(`screenshot ${name}: nothing to capture`);
+	}
+
+	const scroll = await page.evaluate(() => ({x: window.scrollX, y: window.scrollY}));
+	const x = Math.max(0, Math.min(...boxes.map(b => b.x)) - pad + scroll.x);
+	const y = Math.max(0, Math.min(...boxes.map(b => b.y)) - pad + scroll.y);
+	const right = Math.max(...boxes.map(b => b.x + b.width)) + pad + scroll.x;
+	const bottom = Math.max(...boxes.map(b => b.y + b.height)) + pad_bottom + scroll.y;
+
+	await page.screenshot({path: `${SHOT_DIR}${name}.png`, fullPage: true,
+		clip: {x, y, width: right - x, height: Math.min(bottom - y, max_height)}
+	});
+	await style.evaluate(el => el.remove());
 }
 
 // ---------------------------------------------------------------------------------------------------------------------
@@ -179,14 +223,13 @@ async function phase1(browser) {
 	check('click on host opens the standard host menu',
 		['inventory', 'latest data', 'problems', 'configuration', 'scripts'].every(label => menu_text.includes(label)),
 		menu_text.replace(/\s+/g, ' '));
-	await shot(page, 'host-menu');
+	await shot(page, 'host-menu', [tileOf(page, 'mi-srv-01'), '.menu-popup-top']);
 	await page.keyboard.press('Escape');
 
 	// Expand all / collapse all.
 	await page.click('.js-hoststree-expand-all');
 	const open_all = await page.locator('.hoststree-folder:not(.is-open)').count();
 	check('Expand all opens every folder', open_all === 0, `${open_all} closed`);
-	await shot(page, 'tree-expanded');
 	await page.click('.js-hoststree-collapse-all');
 	check('Collapse all closes every folder', await page.locator('.hoststree-folder.is-open').count() === 0);
 
@@ -210,9 +253,6 @@ async function phase1(browser) {
 	check('state update rejects non-normalized paths', invalid.error?.messages?.[0] === 'Invalid folder list.',
 		JSON.stringify(invalid));
 
-	await page.click('.js-hoststree-expand-all');
-	await page.waitForTimeout(700);
-	await shot(page, 'tree');
 
 	check('no JavaScript errors', errors.length === 0, errors.join('\n       '));
 	await context.close();
@@ -445,7 +485,7 @@ async function phase2(browser) {
 	const hint = await page.locator('.hintbox-wrap, .overlay-dialogue.wordbreak').last().innerText().catch(() => '');
 	check('badge hint shows severity names', hint.includes('Average: 1') && hint.includes('Warning: 1'), hint);
 
-	await shot(page, 'severities');
+	await shot(page, 'severities', ['.hoststree-toolbar', folder(page, 'Milano'), '.hintbox-wrap'], {pad_bottom: 2});
 
 	// Hover shows the hint, a click goes straight to Monitoring → Problems.
 	await folder(page, 'Torino').locator(':scope > .hoststree-row .hoststree-toggle').click();
@@ -506,7 +546,7 @@ async function phase2(browser) {
 	const dialog = page.locator('.overlay-dialogue.modal');
 	await page.waitForSelector('#hoststree-tag');
 	check('settings dialog opens', (await dialog.innerText()).includes('Hosts tree settings'));
-	await shot(page, 'settings');
+	await shot(page, 'settings', ['.overlay-dialogue.modal']);
 
 	await page.fill('#hoststree-tag', '   ');
 	await dialog.locator('.js-submit').click();
@@ -649,7 +689,8 @@ async function filters(browser) {
 	check('matches are highlighted', (await page.locator('mark.hoststree-mark').first().innerText()) === 'srv');
 	check('folder count shows matching/total (Milano 4/11)',
 		(await folder(page, 'Milano').locator(':scope > .hoststree-row .hoststree-count').innerText()) === '(4/11)');
-	await shot(page, 'filter-search');
+	await shot(page, 'filter-search', ['#hoststree-filter', '.hoststree-toolbar', folder(page, 'Milano')],
+		{width: 1000, pad_bottom: 2});
 
 	// Closing a folder while filtering does not touch the saved state.
 	await folder(page, 'Roma').locator(':scope > .hoststree-row .hoststree-toggle').click();
@@ -867,7 +908,7 @@ async function phase3(browser) {
 			.dispatchEvent('dragover', {dataTransfer: data_transfer});
 		check('drop target is highlighted while dragging',
 			await folder(page, 'Roma/LAN/Switch').evaluate(el => el.classList.contains('is-drop-target')));
-		await shot(page, 'drag-and-drop');
+		await shot(page, 'drag-and-drop', ['.hoststree-wrapper']);
 		await tileOf(page, 'mi-srv-04').dispatchEvent('dragend');
 		await page.click('.js-hoststree-expand-all');
 	}
@@ -1065,7 +1106,8 @@ async function phase4(browser) {
 	check('click on tiles selects them and shows the selection bar',
 		await page.locator('.hoststree-host.is-selected').count() === 2
 			&& (await page.locator('.hoststree-selection-count').innerText()) === '2 hosts selected');
-	await shot(page, 'multi-select');
+	await shot(page, 'multi-select', ['.hoststree-selection', folder(page, 'Milano'), folder(page, 'Roma')],
+		{pad_bottom: 2});
 
 	await tileOf(page, 'mi-srv-03').locator('.hoststree-host-name').click({modifiers: ['ControlOrMeta']});
 	check('Ctrl/Cmd+click on a host name selects it without opening the host menu',
@@ -1137,7 +1179,8 @@ async function phase4(browser) {
 
 	// Folder menu.
 	let menu = await folderMenu(page, 'Milano');
-	await shot(page, 'folder-menu');
+	await shot(page, 'folder-menu', [folder(page, 'Milano').locator(':scope > .hoststree-row'), '.menu-popup-top'],
+		{width: 400, pad: 16});
 	const problems_url = await menu.locator('a', {hasText: 'Problems'}).getAttribute('href');
 	const hosts_url = await menu.locator('a', {hasText: /^Hosts$/}).getAttribute('href');
 	check('folder menu: Problems links to the folder hosts with problems',
