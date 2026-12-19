@@ -1,13 +1,19 @@
 /*
- * Hosts tree module styles. Theme colours come from Zabbix CSS variables where possible so the page
- * follows the selected theme; severity colours follow Administration → General → Trigger displaying options.
+ * Hosts tree module styles. Neutral rgba() greys are used so the tree reads well on light, dark and
+ * high-contrast themes; severity colours (phase 2) come from Zabbix CSS variables.
  */
 
 .hoststree-wrapper {
-	--hoststree-indent: 20px;
 	--hoststree-row-height: 26px;
-	--hoststree-border: rgba(128, 128, 128, 0.25);
-	--hoststree-hover: rgba(128, 128, 128, 0.12);
+	--hoststree-toggle-size: 11px;
+	--hoststree-indent: 18px;
+	--hoststree-line: rgba(128, 128, 128, 0.7);
+	--hoststree-toggle-border: rgba(128, 128, 128, 0.9);
+	--hoststree-tile-height: 26px;
+	--hoststree-tile-gap: 6px;
+	--hoststree-tile-border: rgba(128, 128, 128, 0.45);
+	--hoststree-tile-bg: rgba(128, 128, 128, 0.07);
+	--hoststree-tile-hover: rgba(128, 128, 128, 0.16);
 }
 
 .hoststree-toolbar {
@@ -22,9 +28,7 @@
 	font-family: monospace;
 }
 
-.hoststree {
-	position: relative;
-}
+/* ---- Tree structure and dashed connector lines ------------------------------------------------------------------ */
 
 .hoststree-list {
 	margin: 0;
@@ -32,36 +36,106 @@
 	list-style: none;
 }
 
+/* Children hang from the centre of the parent's expander. */
+.hoststree-list .hoststree-list {
+	margin-left: calc((var(--hoststree-toggle-size) - 1px) / 2);
+}
+
+.hoststree-node {
+	/* Vertical position where the horizontal connector meets the node. */
+	--hoststree-joint: calc(var(--hoststree-row-height) / 2);
+	position: relative;
+}
+
+.hoststree-hosts {
+	--hoststree-joint: calc(var(--hoststree-tile-gap) / 2 + var(--hoststree-tile-height) / 2);
+}
+
+.hoststree-list .hoststree-list > .hoststree-node {
+	padding-left: var(--hoststree-indent);
+}
+
+/* Horizontal connector. */
+.hoststree-list .hoststree-list > .hoststree-node::before {
+	content: '';
+	position: absolute;
+	top: var(--hoststree-joint);
+	left: 0;
+	width: calc(var(--hoststree-indent) - 4px);
+	border-top: 1px dashed var(--hoststree-line);
+}
+
+/* Vertical connector, stopping at the last child's joint. */
+.hoststree-list .hoststree-list > .hoststree-node::after {
+	content: '';
+	position: absolute;
+	top: 0;
+	bottom: 0;
+	left: 0;
+	border-left: 1px dashed var(--hoststree-line);
+}
+
+.hoststree-list .hoststree-list > .hoststree-node:last-child::after {
+	bottom: auto;
+	height: var(--hoststree-joint);
+}
+
+/* ---- Folder row ------------------------------------------------------------------------------------------------- */
+
 .hoststree-row {
 	display: flex;
 	align-items: center;
 	gap: 6px;
 	min-height: var(--hoststree-row-height);
-	padding-left: calc(var(--hoststree-level, 0) * var(--hoststree-indent));
-	padding-right: 8px;
-	border-bottom: 1px solid var(--hoststree-border);
+}
+
+/* Scoped under .hoststree to beat the theme's global button rules (min-width: 24px etc.). */
+.hoststree .hoststree-toggle {
+	position: relative;
+	flex: 0 0 var(--hoststree-toggle-size);
+	width: var(--hoststree-toggle-size);
+	min-width: 0;
+	height: var(--hoststree-toggle-size);
+	min-height: 0;
+	margin: 0;
+	padding: 0;
+	line-height: 0;
+	border: 1px solid var(--hoststree-toggle-border);
+	border-radius: 2px;
+	background: transparent;
+	color: inherit;
+	cursor: pointer;
 	box-sizing: border-box;
 }
 
-.hoststree-row:hover {
-	background-color: var(--hoststree-hover);
+/* "−" bar, plus a vertical bar for "+" when the folder is closed. */
+.hoststree-toggle::before,
+.hoststree-toggle::after {
+	content: '';
+	position: absolute;
+	top: 50%;
+	left: 50%;
+	background-color: currentColor;
+	transform: translate(-50%, -50%);
 }
 
-.hoststree-toggle,
-.hoststree-toggle-spacer {
-	flex: 0 0 20px;
-	width: 20px;
-	height: 20px;
+.hoststree-toggle::before {
+	width: 5px;
+	height: 1px;
 }
 
-.hoststree-toggle {
-	display: inline-flex;
-	align-items: center;
-	justify-content: center;
-	padding: 0;
-	border: 0;
-	background: none;
-	cursor: pointer;
+.hoststree-toggle::after {
+	width: 1px;
+	height: 5px;
+}
+
+.hoststree-folder.is-open > .hoststree-row .hoststree-toggle::after {
+	display: none;
+}
+
+.hoststree-toggle:focus-visible {
+	outline: 2px solid var(--hoststree-toggle-border);
+	outline-offset: 1px;
 }
 
 .hoststree-folder-name {
@@ -73,6 +147,10 @@
 	text-overflow: ellipsis;
 }
 
+.hoststree-folder-name:hover {
+	text-decoration: underline;
+}
+
 .hoststree-folder.is-unclassified > .hoststree-row .hoststree-folder-name {
 	font-style: italic;
 }
@@ -80,6 +158,31 @@
 .hoststree-count {
 	opacity: 0.65;
 	white-space: nowrap;
+}
+
+/* ---- Host tiles ------------------------------------------------------------------------------------------------- */
+
+.hoststree-tiles {
+	display: flex;
+	flex-wrap: wrap;
+	gap: var(--hoststree-tile-gap);
+	padding: calc(var(--hoststree-tile-gap) / 2) 0;
+}
+
+.hoststree-host {
+	display: inline-flex;
+	align-items: center;
+	height: var(--hoststree-tile-height);
+	max-width: 240px;
+	padding: 0 10px;
+	border: 1px solid var(--hoststree-tile-border);
+	border-radius: 3px;
+	background-color: var(--hoststree-tile-bg);
+	box-sizing: border-box;
+}
+
+.hoststree-host:hover {
+	background-color: var(--hoststree-tile-hover);
 }
 
 .hoststree-host-name {

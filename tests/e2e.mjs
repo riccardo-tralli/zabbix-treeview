@@ -97,7 +97,7 @@ async function expandPath(page, path) {
 }
 
 async function hostNamesIn(page, path) {
-	return folder(page, path).locator(':scope > ul > .hoststree-host .hoststree-host-name').allInnerTexts();
+	return folder(page, path).locator(':scope > ul > .hoststree-hosts .hoststree-host-name').allInnerTexts();
 }
 
 /** Start from a known state: everything collapsed (saved in the profile). */

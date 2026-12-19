@@ -7,7 +7,7 @@
 
 $this->addCssFile(
 	(new CUrl($this->getAssetsPath().'/css/hoststree.css'))
-		->setArgument('v', APP::ModuleManager()->getActionModule()->getVersion())
+		->setArgument('v', (string) filemtime(__DIR__.'/../assets/css/hoststree.css'))
 		->getUrl()
 );
 

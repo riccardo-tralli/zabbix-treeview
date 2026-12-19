@@ -92,14 +92,12 @@
 			list.classList.add('hoststree-list', 'hoststree-root');
 			list.setAttribute('role', 'group');
 
-			for (const folder of this.#tree.folders) {
-				list.appendChild(this.#makeFolder(folder, 1));
+			if (this.#tree.hostids.length > 0) {
+				list.appendChild(this.#makeHosts(this.#tree.hostids, 1));
 			}
 
-			if (this.#tree.hostids.length > 0) {
-				for (const hostid of this.#tree.hostids) {
-					list.appendChild(this.#makeHost(hostid, 1));
-				}
+			for (const folder of this.#tree.folders) {
+				list.appendChild(this.#makeFolder(folder, 1));
 			}
 
 			this.#container.replaceChildren(list);
@@ -128,8 +126,8 @@
 
 			const row = document.createElement('div');
 			row.classList.add('hoststree-row');
-			row.style.setProperty('--hoststree-level', level - 1);
 
+			// Square "+" / "−" expander, drawn in CSS.
 			const toggle = document.createElement('button');
 			toggle.type = 'button';
 			toggle.classList.add('hoststree-toggle', 'js-hoststree-toggle');
@@ -137,10 +135,6 @@
 				? <?= json_encode(_('Collapse')) ?>
 				: <?= json_encode(_('Expand')) ?>
 			);
-
-			const arrow = document.createElement('span');
-			arrow.classList.add(is_open ? ZBX_STYLE_ARROW_DOWN : ZBX_STYLE_ARROW_RIGHT);
-			toggle.appendChild(arrow);
 
 			const name = document.createElement('span');
 			name.classList.add('hoststree-folder-name', 'js-hoststree-toggle');
@@ -161,12 +155,13 @@
 				children.classList.add('hoststree-list');
 				children.setAttribute('role', 'group');
 
-				for (const child of folder.folders) {
-					children.appendChild(this.#makeFolder(child, level + 1));
+				// Hosts of the folder first, as one row of tiles, then the sub-folders.
+				if (folder.hostids.length > 0) {
+					children.appendChild(this.#makeHosts(folder.hostids, level + 1));
 				}
 
-				for (const hostid of folder.hostids) {
-					children.appendChild(this.#makeHost(hostid, level + 1));
+				for (const child of folder.folders) {
+					children.appendChild(this.#makeFolder(child, level + 1));
 				}
 
 				item.appendChild(children);
@@ -175,21 +170,35 @@
 			return item;
 		}
 
+		/**
+		 * One tree node holding the tiles of all hosts placed directly in a folder, side by side.
+		 */
+		#makeHosts(hostids, level) {
+			const item = document.createElement('li');
+			item.classList.add('hoststree-node', 'hoststree-hosts');
+			item.setAttribute('role', 'none');
+
+			const tiles = document.createElement('div');
+			tiles.classList.add('hoststree-tiles');
+			tiles.setAttribute('role', 'group');
+
+			for (const hostid of hostids) {
+				tiles.appendChild(this.#makeHost(hostid, level));
+			}
+
+			item.appendChild(tiles);
+
+			return item;
+		}
+
 		#makeHost(hostid, level) {
 			const host = this.#hosts[hostid];
 
-			const item = document.createElement('li');
-			item.classList.add('hoststree-node', 'hoststree-host');
-			item.dataset.hostid = hostid;
-			item.setAttribute('role', 'treeitem');
-			item.setAttribute('aria-level', level);
-
-			const row = document.createElement('div');
-			row.classList.add('hoststree-row');
-			row.style.setProperty('--hoststree-level', level - 1);
-
-			const spacer = document.createElement('span');
-			spacer.classList.add('hoststree-toggle-spacer');
+			const tile = document.createElement('div');
+			tile.classList.add('hoststree-host');
+			tile.dataset.hostid = hostid;
+			tile.setAttribute('role', 'treeitem');
+			tile.setAttribute('aria-level', level);
 
 			const link = document.createElement('a');
 			link.classList.add(ZBX_STYLE_LINK_ACTION, 'hoststree-host-name');
@@ -200,10 +209,11 @@
 			link.setAttribute('aria-expanded', 'false');
 			link.setAttribute('data-menu-popup', JSON.stringify({type: 'host', data: {hostid}}));
 
-			row.append(spacer, link);
-			item.appendChild(row);
+			link.title = host.name;
 
-			return item;
+			tile.appendChild(link);
+
+			return tile;
 		}
 
 		/**
