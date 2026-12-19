@@ -59,17 +59,24 @@ HOSTS = {
 DISABLED_HOSTS = {'mi-prn-02'}
 MAINTENANCE_HOSTS = {'rm-srv-03'}
 
+# Dedicated roles: same as the default "User role"/"Admin role" but with API access enabled, which the
+# test suite needs to compare the tree with what host.get returns for the user.
+ROLES = {
+	'Treeview viewer role': 1,  # USER_TYPE_ZABBIX_USER
+	'Treeview operator role': 2,  # USER_TYPE_ZABBIX_ADMIN
+}
+
 # Read-only user sees everything; the operator can write Milano, Roma and Unclassified only.
 USERS = {
 	'viewer': {
 		'password': 'ReadOnly#2026',
-		'roleid': '1',  # User role
+		'role': 'Treeview viewer role',
 		'usrgrp': 'Treeview readers',
 		'rights': {'Milano': 2, 'Roma': 2, 'Torino': 2, 'Napoli': 2, 'Unclassified': 2},
 	},
 	'operator': {
 		'password': 'ReadWrite#2026',
-		'roleid': '2',  # Admin role
+		'role': 'Treeview operator role',
 		'usrgrp': 'Treeview operators',
 		'rights': {'Milano': 3, 'Roma': 3, 'Torino': 2, 'Napoli': 2, 'Unclassified': 3},
 	},
@@ -175,7 +182,23 @@ def ensure_maintenance(api, hostids):
 		api.maintenance.create({'name': MAINTENANCE, 'maintenance_type': 0, **data})
 
 
-def ensure_users(api, groups):
+def ensure_roles(api):
+	roleids = {}
+
+	for name, user_type in ROLES.items():
+		found = api.role.get({'output': ['roleid'], 'filter': {'name': name}})
+		data = {'type': user_type, 'rules': {'api.access': 1, 'api.mode': 0}}
+
+		if found:
+			roleids[name] = found[0]['roleid']
+			api.role.update({'roleid': roleids[name], **data})
+		else:
+			roleids[name] = api.role.create({'name': name, **data})['roleids'][0]
+
+	return roleids
+
+
+def ensure_users(api, groups, roleids):
 	for username, spec in USERS.items():
 		rights = [{'id': groups[site], 'permission': perm} for site, perm in spec['rights'].items()]
 		found = api.usergroup.get({'output': ['usrgrpid'], 'filter': {'name': spec['usrgrp']}})
@@ -187,7 +210,7 @@ def ensure_users(api, groups):
 			usrgrpid = api.usergroup.create({'name': spec['usrgrp'], 'hostgroup_rights': rights})['usrgrpids'][0]
 
 		user = api.user.get({'output': ['userid'], 'filter': {'username': username}})
-		data = {'roleid': spec['roleid'], 'usrgrps': [{'usrgrpid': usrgrpid}], 'passwd': spec['password']}
+		data = {'roleid': roleids[spec['role']], 'usrgrps': [{'usrgrpid': usrgrpid}], 'passwd': spec['password']}
 
 		if user:
 			api.user.update({'userid': user[0]['userid'], **data})
@@ -212,7 +235,7 @@ def main():
 		templateid = ensure_template(api)
 		hostids = ensure_hosts(api, groups, templateid)
 		ensure_maintenance(api, hostids)
-		ensure_users(api, groups)
+		ensure_users(api, groups, ensure_roles(api))
 	except ZabbixApiError as e:
 		print(f'API error: {e}', file=sys.stderr)
 		return 1
