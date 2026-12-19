@@ -30,7 +30,8 @@ module/                 the Zabbix module (mounted as /usr/share/zabbix/modules/
 docker-compose.yml      local Zabbix 8.0 stack (postgres + server + web)
 scripts/                seed data / problem generator (API + zabbix_sender), perf.py (10k hosts benchmark data)
 tests/                  run-unit.sh (PHP, php:cli container), e2e.mjs (Playwright + API + PHP log), perf.mjs
-docs/screenshots/       README screenshots (`node tests/e2e.mjs --screenshots`)
+docs/                   user-guide.md, performance.md, development.md; screenshots/ (cropped,
+                        `node tests/e2e.mjs --screenshots`)
 .ref/zabbix/ui          Zabbix release/8.0 frontend sources, reference only (gitignored)
 ```
 
@@ -209,4 +210,8 @@ The e2e suite raises/resolves problems itself and resets the module config to `{
 - Commits: small, atomic, English, prefix `feat|fix|ui|core|docs|test|chore|refactor: short description`,
   details in the body. No references to AI tools. No push.
 - PHP: `declare(strict_types = 0)` like Zabbix core, tabs, Zabbix coding style; JS: ES2020 classes, tabs.
-- Keep README.md (install, config, compatibility, screenshots) and this file updated each phase.
+- README.md holds only the overview, compatibility, installation and configuration; feature details go to
+  docs/user-guide.md, benchmark results to docs/performance.md, the dev environment and tests to
+  docs/development.md. Keep them and this file updated each phase.
+- Screenshots: `shot(page, name, targets, options)` in e2e.mjs crops to the given elements (content narrowed to
+  `width` while capturing); no full-page screenshots.
