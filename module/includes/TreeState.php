@@ -9,13 +9,21 @@ use CProfile;
  *
  * - web.hoststree.expanded        one row per expanded folder path (idx2 = 0..n)
  * - web.hoststree.expanded.saved  1 once the user changed the state; until then top-level folders are expanded
- * - web.hoststree.filter.*        page filter (search, severity, status, maintenance); defaults are not stored
+ * - web.hoststree.filter.*        page filter (search, severity, status, maintenance, acknowledgement); defaults
+ *                                 are not stored
+ * - web.hoststree.folders         folders created by the user that have no hosts yet (one row per path)
  */
 class TreeState {
 
 	private const IDX_EXPANDED = 'web.hoststree.expanded';
 	private const IDX_SAVED = 'web.hoststree.expanded.saved';
 	private const IDX_FILTER = 'web.hoststree.filter.';
+	private const IDX_FOLDERS = 'web.hoststree.folders';
+
+	/**
+	 * Upper bound of stored empty folders.
+	 */
+	public const MAX_FOLDERS = 500;
 
 	public const FILTER_ANY = -1;
 
@@ -23,7 +31,8 @@ class TreeState {
 		'search' => '',
 		'severity' => self::FILTER_ANY,     // minimum severity, -1 = any host
 		'status' => self::FILTER_ANY,       // HOST_STATUS_MONITORED | HOST_STATUS_NOT_MONITORED
-		'maintenance' => self::FILTER_ANY   // 1 = in maintenance, 0 = not in maintenance
+		'maintenance' => self::FILTER_ANY,  // 1 = in maintenance, 0 = not in maintenance
+		'acknowledgement' => ZBX_ACK_STATUS_ALL // ZBX_ACK_STATUS_UNACK = count unacknowledged problems only
 	];
 
 	/**
@@ -53,14 +62,16 @@ class TreeState {
 	/**
 	 * Filter of the page as stored in the user profile.
 	 *
-	 * @return array  ['search' => string, 'severity' => int, 'status' => int, 'maintenance' => int]
+	 * @return array  ['search' => string, 'severity' => int, 'status' => int, 'maintenance' => int,
+	 *                 'acknowledgement' => int]
 	 */
 	public static function getFilter(): array {
 		return [
 			'search' => (string) CProfile::get(self::IDX_FILTER.'search', ''),
 			'severity' => (int) CProfile::get(self::IDX_FILTER.'severity', self::FILTER_ANY),
 			'status' => (int) CProfile::get(self::IDX_FILTER.'status', self::FILTER_ANY),
-			'maintenance' => (int) CProfile::get(self::IDX_FILTER.'maintenance', self::FILTER_ANY)
+			'maintenance' => (int) CProfile::get(self::IDX_FILTER.'maintenance', self::FILTER_ANY),
+			'acknowledgement' => (int) CProfile::get(self::IDX_FILTER.'acknowledgement', ZBX_ACK_STATUS_ALL)
 		];
 	}
 
@@ -78,6 +89,76 @@ class TreeState {
 				CProfile::update(self::IDX_FILTER.$key, $value, $key === 'search' ? PROFILE_TYPE_STR : PROFILE_TYPE_INT);
 			}
 		}
+	}
+
+	/**
+	 * Empty folders created by the user (normalized paths).
+	 *
+	 * @return string[]
+	 */
+	public static function getFolders(): array {
+		return array_values(array_map('strval', CProfile::getArray(self::IDX_FOLDERS, [])));
+	}
+
+	/**
+	 * @param string[] $paths  Normalized folder paths.
+	 */
+	public static function setFolders(array $paths): void {
+		$paths = array_values(array_unique($paths));
+
+		if ($paths) {
+			CProfile::updateArray(self::IDX_FOLDERS, array_slice($paths, 0, self::MAX_FOLDERS), PROFILE_TYPE_STR);
+		}
+		else {
+			CProfile::deleteIdx(self::IDX_FOLDERS);
+		}
+	}
+
+	/**
+	 * Paths after moving folder $source to $target: $source and its sub-folders get the $target prefix.
+	 *
+	 * @param string[] $paths
+	 *
+	 * @return string[]
+	 */
+	public static function movePaths(array $paths, string $source, string $target): array {
+		$result = [];
+
+		foreach ($paths as $path) {
+			if ($path === $source || TagMover::isInside($path, $source)) {
+				$path = $target.substr($path, strlen($source));
+			}
+
+			$result[$path] = true;
+		}
+
+		return array_keys($result);
+	}
+
+	/**
+	 * Paths without $folder and its sub-folders.
+	 *
+	 * @param string[] $paths
+	 *
+	 * @return string[]
+	 */
+	public static function removePaths(array $paths, string $folder): array {
+		return array_values(array_filter($paths,
+			static fn(string $path): bool => $path !== $folder && !TagMover::isInside($path, $folder)
+		));
+	}
+
+	/**
+	 * Paths without $folder and its parent folders (they exist as soon as a host is placed in $folder).
+	 *
+	 * @param string[] $paths
+	 *
+	 * @return string[]
+	 */
+	public static function removeAncestorPaths(array $paths, string $folder): array {
+		return array_values(array_filter($paths,
+			static fn(string $path): bool => $path !== $folder && !TagMover::isInside($folder, $path)
+		));
 	}
 
 	/**

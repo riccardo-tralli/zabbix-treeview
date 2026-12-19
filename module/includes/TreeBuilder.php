@@ -71,12 +71,13 @@ class TreeBuilder {
 	}
 
 	/**
-	 * @param array  $hosts     Hosts with at least 'hostid', 'name' and 'tags'.
-	 * @param string $tag_name  Tag holding the folder path.
+	 * @param array    $hosts        Hosts with at least 'hostid', 'name' and 'tags'.
+	 * @param string   $tag_name     Tag holding the folder path.
+	 * @param string[] $extra_paths  Normalized paths of folders to show even without hosts (created by the user).
 	 *
 	 * @return array  Root folder node.
 	 */
-	public static function build(array $hosts, string $tag_name): array {
+	public static function build(array $hosts, string $tag_name, array $extra_paths = []): array {
 		$root = self::makeFolder('', '');
 		$unclassified = self::makeFolder('', self::UNCLASSIFIED_PATH, true);
 
@@ -91,23 +92,15 @@ class TreeBuilder {
 			}
 
 			foreach ($paths as $path) {
-				$folder = &$root;
-				$current_path = [];
-
-				foreach (explode(self::SEPARATOR, $path) as $segment) {
-					$current_path[] = $segment;
-
-					if (!array_key_exists($segment, $folder['folders'])) {
-						$folder['folders'][$segment] = self::makeFolder($segment,
-							implode(self::SEPARATOR, $current_path)
-						);
-					}
-
-					$folder = &$folder['folders'][$segment];
-				}
-
+				$folder = &self::getFolder($root, $path);
 				$folder['hostids'][] = $host['hostid'];
 				unset($folder);
+			}
+		}
+
+		foreach ($extra_paths as $path) {
+			if ($path !== '' && $path === self::normalizePath($path)) {
+				self::getFolder($root, $path);
 			}
 		}
 
@@ -118,6 +111,26 @@ class TreeBuilder {
 		}
 
 		return $root;
+	}
+
+	/**
+	 * Folder node of a path below $root, created with its parents when missing.
+	 */
+	private static function &getFolder(array &$root, string $path): array {
+		$folder = &$root;
+		$current_path = [];
+
+		foreach (explode(self::SEPARATOR, $path) as $segment) {
+			$current_path[] = $segment;
+
+			if (!array_key_exists($segment, $folder['folders'])) {
+				$folder['folders'][$segment] = self::makeFolder($segment, implode(self::SEPARATOR, $current_path));
+			}
+
+			$folder = &$folder['folders'][$segment];
+		}
+
+		return $folder;
 	}
 
 	private static function makeFolder(string $name, string $path, bool $unclassified = false): array {
