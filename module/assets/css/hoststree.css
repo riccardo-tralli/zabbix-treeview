@@ -1,0 +1,93 @@
+/*
+ * Hosts tree module styles. Theme colours come from Zabbix CSS variables where possible so the page
+ * follows the selected theme; severity colours follow Administration → General → Trigger displaying options.
+ */
+
+.hoststree-wrapper {
+	--hoststree-indent: 20px;
+	--hoststree-row-height: 26px;
+	--hoststree-border: rgba(128, 128, 128, 0.25);
+	--hoststree-hover: rgba(128, 128, 128, 0.12);
+}
+
+.hoststree-toolbar {
+	display: flex;
+	align-items: center;
+	gap: 12px;
+	min-height: 24px;
+	margin-bottom: 8px;
+}
+
+.hoststree-tag {
+	font-family: monospace;
+}
+
+.hoststree {
+	position: relative;
+}
+
+.hoststree-list {
+	margin: 0;
+	padding: 0;
+	list-style: none;
+}
+
+.hoststree-row {
+	display: flex;
+	align-items: center;
+	gap: 6px;
+	min-height: var(--hoststree-row-height);
+	padding-left: calc(var(--hoststree-level, 0) * var(--hoststree-indent));
+	padding-right: 8px;
+	border-bottom: 1px solid var(--hoststree-border);
+	box-sizing: border-box;
+}
+
+.hoststree-row:hover {
+	background-color: var(--hoststree-hover);
+}
+
+.hoststree-toggle,
+.hoststree-toggle-spacer {
+	flex: 0 0 20px;
+	width: 20px;
+	height: 20px;
+}
+
+.hoststree-toggle {
+	display: inline-flex;
+	align-items: center;
+	justify-content: center;
+	padding: 0;
+	border: 0;
+	background: none;
+	cursor: pointer;
+}
+
+.hoststree-folder-name {
+	font-weight: bold;
+	cursor: pointer;
+	user-select: none;
+	white-space: nowrap;
+	overflow: hidden;
+	text-overflow: ellipsis;
+}
+
+.hoststree-folder.is-unclassified > .hoststree-row .hoststree-folder-name {
+	font-style: italic;
+}
+
+.hoststree-count {
+	opacity: 0.65;
+	white-space: nowrap;
+}
+
+.hoststree-host-name {
+	white-space: nowrap;
+	overflow: hidden;
+	text-overflow: ellipsis;
+}
+
+.hoststree-empty {
+	padding: 20px 0;
+}

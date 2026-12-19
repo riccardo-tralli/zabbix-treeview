@@ -1,0 +1,25 @@
+{
+	"manifest_version": 2.0,
+	"id": "hoststree",
+	"type": "module",
+	"name": "Hosts tree",
+	"namespace": "HostsTree",
+	"version": "0.1.0",
+	"author": "Riccardo Tralli",
+	"url": "",
+	"description": "Monitoring → Hosts tree: hosts organised in folders built from a host tag (e.g. tree=Milano/LAN/Server).",
+	"actions": {
+		"hoststree.view": {
+			"class": "HostsTreeView",
+			"view": "hoststree.view",
+			"layout": "layout.htmlpage"
+		},
+		"hoststree.state.update": {
+			"class": "HostsTreeStateUpdate",
+			"layout": "layout.json"
+		}
+	},
+	"config": {
+		"tag": "tree"
+	}
+}
