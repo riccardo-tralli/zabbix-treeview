@@ -4,7 +4,7 @@
 	"type": "module",
 	"name": "Hosts tree",
 	"namespace": "HostsTree",
-	"version": "0.4.0",
+	"version": "0.4.1",
 	"author": "Riccardo Tralli",
 	"url": "https://github.com/riccardo-tralli/zabbix-treeview",
 	"description": "Monitoring → Hosts tree: hosts organised in folders built from a host tag (e.g. tree=Milano/LAN/Server).",
