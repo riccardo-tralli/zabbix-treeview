@@ -1,0 +1,60 @@
+# Local development environment for the "Hosts tree" Zabbix frontend module.
+# Official Zabbix 8.0 images. The module directory is mounted read-only into the frontend container.
+name: zbx-treeview
+
+services:
+  postgres:
+    image: postgres:16-alpine
+    container_name: zbx-db
+    restart: unless-stopped
+    environment:
+      POSTGRES_USER: zabbix
+      POSTGRES_PASSWORD: zabbix
+      POSTGRES_DB: zabbix
+    volumes:
+      - pgdata:/var/lib/postgresql/data
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U zabbix -d zabbix"]
+      interval: 5s
+      timeout: 5s
+      retries: 20
+
+  zabbix-server:
+    image: zabbix/zabbix-server-pgsql:8.0-alpine-latest
+    container_name: zbx-server
+    restart: unless-stopped
+    depends_on:
+      postgres:
+        condition: service_healthy
+    environment:
+      DB_SERVER_HOST: postgres
+      POSTGRES_USER: zabbix
+      POSTGRES_PASSWORD: zabbix
+      POSTGRES_DB: zabbix
+      ZBX_CACHEUPDATEFREQUENCY: 10
+    ports:
+      - "10051:10051"
+
+  zabbix-web:
+    image: zabbix/zabbix-web-nginx-pgsql:8.0-alpine-latest
+    container_name: zbx-web
+    restart: unless-stopped
+    depends_on:
+      postgres:
+        condition: service_healthy
+      zabbix-server:
+        condition: service_started
+    environment:
+      DB_SERVER_HOST: postgres
+      POSTGRES_USER: zabbix
+      POSTGRES_PASSWORD: zabbix
+      POSTGRES_DB: zabbix
+      ZBX_SERVER_HOST: zabbix-server
+      PHP_TZ: Europe/Rome
+    ports:
+      - "8080:8080"
+    volumes:
+      - ./module:/usr/share/zabbix/modules/hoststree:ro
+
+volumes:
+  pgdata:

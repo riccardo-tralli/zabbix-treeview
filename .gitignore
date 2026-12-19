@@ -1,0 +1,18 @@
+# Zabbix frontend sources (reference only, cloned locally)
+.ref/
+
+# Test / tooling output
+node_modules/
+tests/output/
+test-results/
+playwright-report/
+
+# Local environment
+.env
+.env.local
+
+# OS / editor
+.DS_Store
+.idea/
+.vscode/
+*.swp
