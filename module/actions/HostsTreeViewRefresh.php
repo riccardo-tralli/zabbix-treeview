@@ -7,7 +7,8 @@ use APP,
 	CControllerResponseData,
 	CMessageHelper,
 	CRoleHelper;
-use Modules\HostsTree\Includes\HostsTreeData;
+use Modules\HostsTree\Includes\HostsTreeData,
+	Modules\HostsTree\Includes\TreeState;
 
 /**
  * JSON data for the periodic refresh of the tree: one host.get and one problem.get.
@@ -30,7 +31,7 @@ class HostsTreeViewRefresh extends CController {
 		/** @var \Modules\HostsTree\Module $module */
 		$module = APP::ModuleManager()->getActionModule();
 
-		$data = HostsTreeData::get($module->getTreeTag(), $module->getShowSuppressed());
+		$data = HostsTreeData::get($module->getTreeTag(), $module->getShowSuppressed(), TreeState::getFolders());
 
 		$errors = array_filter(CMessageHelper::getMessages(),
 			static fn(array $message): bool => $message['type'] === CMessageHelper::MESSAGE_TYPE_ERROR

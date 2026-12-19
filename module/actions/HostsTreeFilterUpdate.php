@@ -12,7 +12,7 @@ use Modules\HostsTree\Includes\TreeBuilder,
  * Saves the page filter in the user profile. Filtering itself happens in the browser.
  *
  * POST: filter_search, filter_severity (-1..5), filter_status (-1, 0, 1), filter_maintenance (-1, 0, 1),
- *       _csrf_token.
+ *       filter_acknowledgement (0 all problems, 1 unacknowledged only), _csrf_token.
  */
 class HostsTreeFilterUpdate extends CController {
 
@@ -23,7 +23,8 @@ class HostsTreeFilterUpdate extends CController {
 				TRIGGER_SEVERITY_COUNT - 1
 			)),
 			'filter_status' => 'required|in -1,'.HOST_STATUS_MONITORED.','.HOST_STATUS_NOT_MONITORED,
-			'filter_maintenance' => 'required|in -1,'.HOST_MAINTENANCE_STATUS_OFF.','.HOST_MAINTENANCE_STATUS_ON
+			'filter_maintenance' => 'required|in -1,'.HOST_MAINTENANCE_STATUS_OFF.','.HOST_MAINTENANCE_STATUS_ON,
+			'filter_acknowledgement' => 'in '.ZBX_ACK_STATUS_ALL.','.ZBX_ACK_STATUS_UNACK
 		]);
 
 		if ($ret && mb_strlen($this->getInput('filter_search', '')) > TreeBuilder::MAX_PATH_LENGTH) {
@@ -53,7 +54,8 @@ class HostsTreeFilterUpdate extends CController {
 			'search' => trim($this->getInput('filter_search', '')),
 			'severity' => (int) $this->getInput('filter_severity'),
 			'status' => (int) $this->getInput('filter_status'),
-			'maintenance' => (int) $this->getInput('filter_maintenance')
+			'maintenance' => (int) $this->getInput('filter_maintenance'),
+			'acknowledgement' => (int) $this->getInput('filter_acknowledgement', ZBX_ACK_STATUS_ALL)
 		]);
 
 		$this->setResponse(new CControllerResponseData(['main_block' => json_encode(['success' => true])]));

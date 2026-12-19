@@ -3,148 +3,173 @@
 namespace Modules\HostsTree\Actions;
 
 use API,
-	APP,
-	CController,
-	CControllerResponseData,
-	CMessageHelper,
-	CRoleHelper,
 	RuntimeException;
 use Modules\HostsTree\Includes\TagMover,
 	Modules\HostsTree\Includes\TreeBuilder,
 	Modules\HostsTree\Includes\TreeState;
 
 /**
- * Moves a host to another folder by rewriting its folder tag with host.update (drag & drop).
+ * Moves one or more hosts to another folder by rewriting their folder tag (drag & drop, "Move to…").
  *
- * POST: hostid, source (folder path the host was dragged from), target (folder path it was dropped on),
+ * POST: hosts[i][hostid], hosts[i][source] (folder each host is moved from), target (folder they are moved to),
  *       _csrf_token. TreeBuilder::UNCLASSIFIED_PATH ("/") stands for the "Unclassified" folder.
  *
- * JSON response: {success: {title}} or {error: {title, messages[]}}.
+ * Hosts that cannot be moved (no write permission, changed by someone else, discovered tag) are skipped and
+ * reported; the others are updated with one host.update call.
  */
-class HostsTreeHostMove extends CController {
+class HostsTreeHostMove extends HostsTreeEditBase {
 
-	private array $host = [];
+	/**
+	 * Most hosts moved by one request.
+	 */
+	public const MAX_HOSTS = 1000;
+
+	/**
+	 * Validated moves: [['hostid' => string, 'source' => string], ...].
+	 */
+	private array $moves = [];
 
 	protected function checkInput(): bool {
 		$ret = $this->validateInput([
-			'hostid' => 'required|db hosts.hostid',
-			'source' => 'required|string',
+			'hosts' => 'required|array',
 			'target' => 'required|string'
 		]);
 
-		if ($ret && (!TreeState::isValidPath($this->getInput('source'))
-				|| !TreeState::isValidPath($this->getInput('target')))) {
-			$ret = false;
+		if ($ret) {
+			$ret = TreeState::isValidPath($this->getInput('target'));
+		}
+
+		if ($ret) {
+			$hosts = $this->getInput('hosts');
+			$ret = count($hosts) <= self::MAX_HOSTS;
+
+			foreach ($ret ? $hosts : [] as $host) {
+				if (!is_array($host) || !is_string($host['hostid'] ?? null) || !ctype_digit($host['hostid'])
+						|| strlen($host['hostid']) > 20 || bccomp($host['hostid'], ZBX_DB_MAX_ID) > 0
+						|| !TreeState::isValidPath($host['source'] ?? null)) {
+					$ret = false;
+					break;
+				}
+
+				$this->moves[] = ['hostid' => $host['hostid'], 'source' => $host['source']];
+			}
 		}
 
 		if (!$ret) {
 			get_and_clear_messages();
 
-			$this->setResponse(self::errorResponse([_('Invalid host or folder.')]));
+			$this->setError(_('Cannot move hosts'), [_('Invalid host or folder.')]);
 		}
 
 		return $ret;
 	}
 
-	/**
-	 * Only users who may edit hosts get past this point; write permission on the host itself is checked in
-	 * doAction() so that a clear message can be returned.
-	 */
-	protected function checkPermissions(): bool {
-		return $this->getUserType() >= USER_TYPE_ZABBIX_ADMIN
-			&& $this->checkAccess(CRoleHelper::UI_CONFIGURATION_HOSTS);
-	}
-
 	protected function doAction(): void {
-		/** @var \Modules\HostsTree\Module $module */
-		$module = APP::ModuleManager()->getActionModule();
-		$tag_name = $module->getTreeTag();
-
-		$hostid = $this->getInput('hostid');
-		$source = $this->getInput('source');
+		$tag_name = $this->getTagName();
 		$target = $this->getInput('target');
+		$target_label = self::folderLabel($target);
+
+		$hostids = array_values(array_unique(array_column($this->moves, 'hostid')));
 
 		$hosts = API::Host()->get([
 			'output' => ['hostid', 'name'],
 			'selectTags' => ['tag', 'value', 'automatic'],
-			'hostids' => [$hostid],
-			'editable' => true
+			'hostids' => $hostids,
+			'editable' => true,
+			'preservekeys' => true
 		]);
 
-		if (!$hosts) {
-			$readable = API::Host()->get(['output' => ['name'], 'hostids' => [$hostid]]);
+		$errors = [];
+		$readonly = array_diff($hostids, array_keys($hosts));
 
-			$this->setResponse(self::errorResponse([$readable
-				? _s('You do not have permission to change host "%1$s".', $readable[0]['name'])
-				: _('No permissions to referred object or it does not exist!')
-			]));
+		if ($readonly) {
+			$readable = API::Host()->get(['output' => ['name'], 'hostids' => $readonly, 'preservekeys' => true]);
 
-			return;
-		}
-
-		$host = $hosts[0];
-		$target_label = self::folderLabel($target);
-
-		try {
-			$tags = TagMover::move($host['tags'], $tag_name, $source, $target);
-		}
-		catch (RuntimeException $e) {
-			switch ($e->getCode()) {
-				case TagMover::ERROR_SAME_FOLDER:
-					$message = _s('Host "%1$s" is already in folder "%2$s".', $host['name'], $target_label);
-					break;
-
-				case TagMover::ERROR_AUTOMATIC_TAG:
-					$message = _s('The tag "%1$s" of host "%2$s" was created by host discovery and cannot be changed.',
-						$tag_name, $host['name']
-					);
-					break;
-
-				default:
-					$message = _s('Host "%1$s" is no longer in folder "%2$s": it was changed by someone else. The tree has been refreshed, please try again.',
-						$host['name'], self::folderLabel($source)
-					);
+			foreach ($readable as $host) {
+				$errors[] = _s('You do not have permission to change host "%1$s".', $host['name']);
 			}
 
-			$this->setResponse(self::errorResponse([$message], $host['name']));
+			if (count($readable) < count($readonly)) {
+				$errors[] = _('No permissions to referred object or it does not exist!');
+			}
+		}
+
+		// Apply the moves host by host; a host dragged from two folders gets both moves.
+		$new_tags = [];
+
+		foreach ($this->moves as $move) {
+			if (!array_key_exists($move['hostid'], $hosts)) {
+				continue;
+			}
+
+			$host = &$hosts[$move['hostid']];
+
+			try {
+				$tags = TagMover::move($host['tags'], $tag_name, $move['source'], $target);
+
+				// Keep the automatic tags in the working copy, a later move of the same host checks them too.
+				$host['tags'] = array_merge($tags, array_filter($host['tags'],
+					static fn(array $tag): bool => ($tag['automatic'] ?? ZBX_TAG_MANUAL) != ZBX_TAG_MANUAL
+				));
+				$new_tags[$host['hostid']] = $tags;
+			}
+			catch (RuntimeException $e) {
+				$errors[] = self::moveError($e->getCode(), $host['name'], $tag_name, $move['source'], $target_label);
+			}
+
+			unset($host);
+		}
+
+		$error_title = count($hostids) == 1 && $hosts
+			? _s('Cannot move host "%1$s"', reset($hosts)['name'])
+			: _('Cannot move hosts');
+
+		if (!$new_tags) {
+			$this->setError($error_title, $errors);
 
 			return;
 		}
 
-		$result = API::Host()->update(['hostid' => $host['hostid'], 'tags' => $tags]);
+		$update_errors = self::updateHostTags($new_tags);
 
-		if ($result === false) {
-			$errors = array_filter(CMessageHelper::getMessages(),
-				static fn(array $message): bool => $message['type'] === CMessageHelper::MESSAGE_TYPE_ERROR
-			);
-			get_and_clear_messages();
-
-			$this->setResponse(self::errorResponse(array_values(array_column($errors, 'message')) ?: [
-				_('Unexpected server error.')
-			], $host['name']));
+		if ($update_errors) {
+			$this->setError($error_title, $update_errors);
 
 			return;
 		}
 
-		$this->setResponse(new CControllerResponseData(['main_block' => json_encode([
-			'success' => [
-				'title' => _s('Host "%1$s" moved to "%2$s".', $host['name'], $target_label)
-			]
-		])]));
+		// An empty folder created by the user (and its parents) exists for real now.
+		if ($target !== TreeBuilder::UNCLASSIFIED_PATH) {
+			$folders = TreeState::getFolders();
+			$remaining = TreeState::removeAncestorPaths($folders, $target);
+
+			if ($remaining != $folders) {
+				TreeState::setFolders($remaining);
+			}
+		}
+
+		$this->setSuccess(count($new_tags) == 1
+			? _s('Host "%1$s" moved to "%2$s".', $hosts[array_key_first($new_tags)]['name'], $target_label)
+			: _s('%1$s hosts moved to "%2$s".', count($new_tags), $target_label),
+			$errors, (bool) $errors
+		);
 	}
 
-	private static function folderLabel(string $path): string {
-		return $path === TreeBuilder::UNCLASSIFIED_PATH ? _('Unclassified') : $path;
-	}
+	private static function moveError(int $code, string $host_name, string $tag_name, string $source,
+			string $target_label): string {
+		switch ($code) {
+			case TagMover::ERROR_SAME_FOLDER:
+				return _s('Host "%1$s" is already in folder "%2$s".', $host_name, $target_label);
 
-	private static function errorResponse(array $messages, ?string $host_name = null): CControllerResponseData {
-		return new CControllerResponseData(['main_block' => json_encode([
-			'error' => [
-				'title' => $host_name !== null
-					? _s('Cannot move host "%1$s"', $host_name)
-					: _('Cannot move host'),
-				'messages' => $messages
-			]
-		])]);
+			case TagMover::ERROR_AUTOMATIC_TAG:
+				return _s('The tag "%1$s" of host "%2$s" was created by host discovery and cannot be changed.',
+					$tag_name, $host_name
+				);
+
+			default:
+				return _s('Host "%1$s" is no longer in folder "%2$s": it was changed by someone else. The tree has been refreshed, please try again.',
+					$host_name, self::folderLabel($source)
+				);
+		}
 	}
 }
