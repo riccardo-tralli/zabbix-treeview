@@ -1240,6 +1240,14 @@ async function phase4(browser) {
 
 	// Empty folders: created in the profile, become real when hosts are moved in, deletable while empty.
 	await page.click('.js-hoststree-new-folder');
+	await page.waitForTimeout(400);
+	const overflowing = await page.evaluate(() => {
+		const right = document.querySelector('.hoststree-dialog').getBoundingClientRect().right;
+
+		return [...document.querySelectorAll('.hoststree-dialog .form-grid *')]
+			.filter(el => el.getBoundingClientRect().right > right + 0.5).map(el => el.tagName).join(', ');
+	});
+	check('"New folder" dialog fits its field and hint (hint wraps)', overflowing === '', overflowing);
 	await page.fill('#hoststree-folder-name', 'Genova');
 	await clearMessages(page);
 	await submitDialog(page, 'Create');

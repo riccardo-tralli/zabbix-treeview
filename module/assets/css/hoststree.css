@@ -380,6 +380,16 @@
 
 /* ---- Dialogs ---------------------------------------------------------------------------------------------------- */
 
+/* The overlay body does not wrap text: keep the field column inside the dialog and let hints wrap. */
+.hoststree-dialog .form-grid {
+	grid-template-columns: minmax(15%, max-content) minmax(0, 1fr);
+}
+
+.hoststree-dialog .form-field {
+	min-width: 0;
+	white-space: normal;
+}
+
 .hoststree-dialog .hoststree-dialog-hint {
 	display: block;
 	margin-top: 4px;
