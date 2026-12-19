@@ -30,6 +30,8 @@
 	 * hosts are all editable can be dragged into another folder. The tree does not change the data itself: the page
 	 * performs the change on the server and refreshes.
 	 */
+	// CSS class names are written as strings and numeric constants come from PHP: the global JS constants of the
+	// frontend (ZBX_STYLE_*, HOST_*) differ between Zabbix versions, even between 8.0 releases.
 	class CHostsTree {
 
 		static EVENT_TOGGLE = 'hoststree:toggle';
@@ -463,7 +465,7 @@
 
 			if (tree.folders.length == 0 && tree.hostids.length == 0) {
 				const empty = document.createElement('div');
-				empty.classList.add(ZBX_STYLE_NO_DATA_MESSAGE, 'hoststree-empty');
+				empty.classList.add('no-data-message', 'hoststree-empty');
 				empty.textContent = filtering
 					? <?= json_encode(_('No hosts match the filter.')) ?>
 					: <?= json_encode(_('No hosts found.')) ?>;
@@ -521,7 +523,7 @@
 				return false;
 			}
 
-			if (severity != -1 && (host.status != HOST_STATUS_MONITORED || this.#hostSeverity(host) < severity)) {
+			if (severity != -1 && (host.status != <?= HOST_STATUS_MONITORED ?> || this.#hostSeverity(host) < severity)) {
 				return false;
 			}
 
@@ -697,7 +699,7 @@
 
 			const menu = document.createElement('button');
 			menu.type = 'button';
-			menu.classList.add(ZBX_STYLE_BTN_ICON, ZBX_ICON_MORE, 'hoststree-folder-menu', 'js-hoststree-folder-menu');
+			menu.classList.add('btn-icon', 'zi-more', 'hoststree-folder-menu', 'js-hoststree-folder-menu');
 			menu.setAttribute('aria-label', sprintf(<?= json_encode(_('Actions for folder %1$s')) ?>,
 				this.#folderLabel(folder)
 			));
@@ -750,7 +752,7 @@
 
 		#makeHost(hostid, path, level) {
 			const host = this.#hosts[hostid];
-			const is_disabled = host.status != HOST_STATUS_MONITORED;
+			const is_disabled = host.status != <?= HOST_STATUS_MONITORED ?>;
 			const problems = this.#hostProblems(host);
 			const severity = CHostsTree.#maxSeverity(problems);
 
@@ -763,7 +765,7 @@
 			tile.setAttribute('aria-level', level);
 
 			const link = document.createElement('a');
-			link.classList.add(ZBX_STYLE_LINK_ACTION, 'hoststree-host-name');
+			link.classList.add('link-action', 'hoststree-host-name');
 			link.href = 'javascript:void(0);';
 			this.#setHighlightedText(link, host.name);
 			link.title = is_disabled ? `${host.name} (${<?= json_encode(_('Disabled')) ?>})` : host.name;
@@ -789,7 +791,7 @@
 				tile.setAttribute('aria-busy', 'true');
 			}
 
-			if (host.maintenance_status == HOST_MAINTENANCE_STATUS_ON) {
+			if (host.maintenance_status == <?= HOST_MAINTENANCE_STATUS_ON ?>) {
 				tile.classList.add('is-maintenance');
 				tile.appendChild(this.#makeMaintenanceIcon(host));
 			}
@@ -808,17 +810,27 @@
 		#makeMaintenanceIcon(host) {
 			const icon = document.createElement('button');
 			icon.type = 'button';
-			icon.classList.add(ZBX_STYLE_BTN_ICON, ZBX_STYLE_BTN_SMALL, ZBX_ICON_WRENCH_ALT_SMALL,
-				ZBX_STYLE_COLOR_WARNING, 'hoststree-maintenance'
+			icon.classList.add('btn-icon', 'btn-small', 'zi-wrench-alt-small',
+				'color-warning', 'hoststree-maintenance'
 			);
 			icon.setAttribute('aria-label', <?= json_encode(_('In maintenance')) ?>);
 			icon.dataset.hintbox = '1';
 			icon.dataset.hintboxStatic = '1';
-			icon.dataset.hintboxContents = host.maintenance_type == MAINTENANCE_TYPE_NORMAL
+			icon.dataset.hintboxContents = host.maintenance_type == <?= MAINTENANCE_TYPE_NORMAL ?>
 				? <?= json_encode(_('In maintenance').' ['._('Maintenance with data collection').']') ?>
 				: <?= json_encode(_('In maintenance').' ['._('Maintenance without data collection').']') ?>;
 
 			return icon;
+		}
+
+		/**
+		 * Zabbix hover hint box on an element. The HTML goes into both data-hintbox-html (8.0) and
+		 * data-hintbox-contents (7.0).
+		 */
+		static #setHint(element, html) {
+			element.dataset.hintbox = '1';
+			element.dataset.hintboxHtml = html;
+			element.dataset.hintboxContents = html;
 		}
 
 		/**
@@ -896,7 +908,7 @@
 		 */
 		#makeBadges(problems, href = null, acknowledged = null) {
 			const badges = document.createElement(href !== null ? 'a' : 'span');
-			badges.classList.add(ZBX_STYLE_PROBLEM_ICON_LINK, 'hoststree-badges');
+			badges.classList.add('problem-icon-link', 'hoststree-badges');
 
 			if (href !== null) {
 				badges.href = href;
@@ -913,7 +925,7 @@
 				const {name, style, status_style} = this.#severities[severity];
 
 				const badge = document.createElement('span');
-				badge.classList.add(ZBX_STYLE_PROBLEM_ICON_LIST_ITEM, status_style, 'hoststree-badge');
+				badge.classList.add('problem-icon-list-item', status_style, 'hoststree-badge');
 				badge.dataset.severity = severity;
 				badge.textContent = problems[severity];
 				badges.appendChild(badge);
@@ -925,7 +937,7 @@
 
 				if (acknowledged !== null && acknowledged[severity] > 0) {
 					const ack = document.createElement('span');
-					ack.classList.add(ZBX_STYLE_GREY);
+					ack.classList.add('grey');
 					ack.textContent = ` (${sprintf(<?= json_encode(_('%1$s acknowledged')) ?>, acknowledged[severity])})`;
 					row.appendChild(ack);
 				}
@@ -934,8 +946,7 @@
 			}
 
 			badges.setAttribute('aria-label', [...hint.children].map(row => row.textContent).join(', '));
-			badges.dataset.hintbox = '1';
-			badges.dataset.hintboxHtml = hint.outerHTML;
+			CHostsTree.#setHint(badges, hint.outerHTML);
 
 			return badges;
 		}
@@ -958,7 +969,7 @@
 				const host = this.#hosts[hostid];
 				const host_problems = this.#hostProblems(host);
 
-				if (host.status == HOST_STATUS_MONITORED && CHostsTree.#maxSeverity(host_problems) >= 0) {
+				if (host.status == <?= HOST_STATUS_MONITORED ?> && CHostsTree.#maxSeverity(host_problems) >= 0) {
 					host_problems.forEach((count, severity) => problems[severity] += count);
 					problem_hostids.push(hostid);
 

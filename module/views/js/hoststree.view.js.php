@@ -308,7 +308,10 @@
 		#openDialog(title, form, submit_label, submit) {
 			const trigger_element = document.activeElement;
 
+			// 8.0: overlayDialogue(properties, {trigger_element}); 7.0: overlayDialogue(properties, trigger_element),
+			// where properties.element wins. Pass both.
 			const overlay = overlayDialogue({
+				element: trigger_element,
 				title,
 				class: 'modal-popup modal-popup-small hoststree-dialog',
 				content: form,
@@ -332,7 +335,7 @@
 					},
 					{
 						title: <?= json_encode(_('Cancel')) ?>,
-						class: ZBX_STYLE_BTN_ALT,
+						class: 'btn-alt',
 						cancel: true,
 						action: () => {}
 					}
@@ -394,7 +397,7 @@
 		static #form(...rows) {
 			const form = document.createElement('form');
 			const grid = document.createElement('div');
-			grid.classList.add(ZBX_STYLE_FORM_GRID);
+			grid.classList.add('form-grid');
 			grid.append(...rows.flat());
 			form.appendChild(grid);
 
@@ -403,7 +406,7 @@
 
 		static #hint(text) {
 			const span = document.createElement('span');
-			span.classList.add(ZBX_STYLE_GREY, 'hoststree-dialog-hint');
+			span.classList.add('grey', 'hoststree-dialog-hint');
 			span.textContent = text;
 
 			return span;
@@ -586,7 +589,7 @@
 			};
 
 			const destination = document.createElement('ul');
-			destination.classList.add(ZBX_STYLE_RADIO_LIST_CONTROL);
+			destination.classList.add('radio-list-control');
 			destination.append(
 				radio('folder', <?= json_encode(_('Folder')) ?>, true),
 				radio('unclassified', <?= json_encode(_('Unclassified')) ?>, false)
