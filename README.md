@@ -34,6 +34,18 @@ Hosts without the tag are grouped under **Unclassified**.
     user profile.
 
   ![Search](docs/screenshots/filter-search.png)
+- **Drag & drop** a host tile onto another folder to move it: the module rewrites the host's folder tag with
+  `host.update` (other tags are kept). Dropping on **Unclassified** removes the tag; dragging out of Unclassified
+  adds it. Dropping anywhere inside a folder (row or contents) targets that folder.
+  - Only for users who may edit the host: Admin/Super admin users with access to *Data collection → Hosts* and
+    write permission on the host's groups. Other tiles are simply not draggable, and the server checks again.
+  - The request carries the CSRF token and is validated (host ID, normalized folder paths ≤ 255 characters).
+  - Clear messages for every failure: no write permission, host changed by someone else in the meantime (the
+    tree is refreshed to the current state), folder tag created by host discovery (cannot be changed), API errors.
+  - A host listed in several folders is moved only out of the folder it was dragged from.
+  - Automatic refresh is paused while dragging.
+
+  ![Drag and drop](docs/screenshots/drag-and-drop.png)
 - Expanded/collapsed folders are saved in the user profile, so the tree reopens the way you left it.
   Until you change anything, top-level folders are expanded.
 - **Expand all** / **Collapse all**, kiosk mode.
@@ -85,10 +97,18 @@ through the API, for example:
  "params": {"moduleid": "<id>", "config": {"tag": "location", "refresh_interval": 60, "show_suppressed": 0}}}
 ```
 
+### Limitations
+
+- Drop targets are existing folders; to create a new folder, set the tag on a host in the host configuration.
+- Which hosts are draggable is determined when the page is loaded; a host whose permissions change, or that is
+  created later, becomes draggable after a page reload (the server always checks permissions on the move).
+- Moving is mouse-based (HTML5 drag & drop); there is no keyboard alternative yet.
+
 ### Performance note
 
 `problem.get` cannot return hosts, so problems are matched to hosts through the trigger IDs returned by
-`host.get` (`selectTriggers: ["triggerid"]`). This keeps a refresh at exactly two API calls; on installations
+`host.get` (`selectTriggers: ["triggerid"]`). This keeps a refresh at exactly two API calls (the page load adds one `host.get` with `editable: true` for
+Admin users, to know which tiles are draggable); on installations
 with a very large number of triggers per host the `host.get` result grows accordingly (it stays on the server,
 only aggregated counts are sent to the browser).
 

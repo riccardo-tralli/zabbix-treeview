@@ -8,7 +8,7 @@ a host tag (default `tree`, path separator `/`). All UI text, code and commits a
 - [x] Phase 1 – read-only tree (menu, tag tree, Unclassified, profile state, host menu)
 - [x] Phase 2 – severity badges, disabled/maintenance, AJAX refresh, settings dialog
 - [x] Extra – search and filters (client-side, saved in the profile)
-- [ ] Phase 3 – drag & drop (host.update of the tag)
+- [x] Phase 3 – drag & drop (host.update of the tag), CSRF, validation, write permission only
 
 ## Repository layout
 
@@ -17,9 +17,10 @@ module/                 the Zabbix module (mounted as /usr/share/zabbix/modules/
   manifest.json         id hoststree, namespace HostsTree, actions, config defaults
   Module.php            menu entry, config getters (tag, refresh interval, show suppressed)
   actions/              HostsTreeView (page), HostsTreeViewRefresh (JSON, GET), HostsTreeStateUpdate (profile),
-                        HostsTreeFilterUpdate (profile),
+                        HostsTreeFilterUpdate (profile), HostsTreeHostMove (drag & drop, host.update),
                         HostsTreeSettingsEdit/Update (popup, Super admin, module.update via setConfig)
-  includes/             TreeBuilder, ProblemAggregator (pure, unit-tested), HostsTreeData (API), TreeState (CProfile)
+  includes/             TreeBuilder, ProblemAggregator, TagMover (pure, unit-tested), HostsTreeData (API),
+                        TreeState (CProfile)
   views/                hoststree.view.php + js/*.js.php (inlined: CHostsTree component, page `view`)
   assets/css/           hoststree.css (added by the view, not by the manifest)
 docker-compose.yml      local Zabbix 8.0 stack (postgres + server + web)
@@ -118,6 +119,20 @@ The e2e suite raises/resolves problems itself and resets the module config to `{
   counts show `filtered/total` using `#total_counts` from the full tree.
 - Profile: `web.hoststree.filter.{search,severity,status,maintenance}`; default values are deleted, not stored.
 - `hoststree:render` event carries `{shown, total, filtering}` for the summary and the Reset button state.
+
+## Drag & drop
+
+- Client: tiles of editable hosts get `draggable=true` (`editable` from HostsTreeView: Super admin → all; Admin with
+  UI_CONFIGURATION_HOSTS → `host.get editable`; others → none). Drop target = `e.target.closest('.hoststree-folder')`
+  ≠ source folder. `hoststree:move` → page POSTs `hoststree.host.move` {hostid, source, target, _csrf_token}, then
+  refreshes. Refresh is paused between `hoststree:dragstart` and `hoststree:dragend` (re-render would detach the
+  dragged node, and its dragend would never fire).
+- Server (HostsTreeHostMove): user type ≥ Admin + UI_CONFIGURATION_HOSTS (else Zabbix "Access denied"); paths via
+  `TreeState::isValidPath`; `host.get editable` (else "You do not have permission to change host …");
+  `TagMover::move()` computes new **manual** tags (host.update never deletes automatic tags; an automatic source
+  tag → refuse); conflict when the host is no longer in `source` → message + client refresh.
+- Tests: Playwright `dragTo` cannot scroll during a drag, so `showOnly()` opens only the folders involved; the suite
+  runs `scripts/seed.py` before and after to reset tags.
 
 ## UI notes
 
