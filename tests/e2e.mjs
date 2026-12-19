@@ -561,6 +561,163 @@ async function phase2ReadOnly(browser) {
 	await context.close();
 }
 
+// ---------------------------------------------------------------------------------------------------------------------
+
+async function selectZ(page, id, value) {
+	await page.locator(`z-select#${id} > button`).click();
+	await page.locator(`z-select#${id} li[value="${value}"]`).click();
+}
+
+async function shownHosts(page) {
+	return [...new Set(await page.locator('.hoststree-host-name').allInnerTexts())].sort();
+}
+
+async function waitFilterSaved(page) {
+	await page.waitForTimeout(900);
+}
+
+async function filters(browser) {
+	console.log('\nFilters and search (Admin)');
+
+	const token = await apiLogin(USERS.admin);
+	const api_hosts = await api('host.get', {output: ['hostid', 'name', 'status', 'maintenance_status'],
+		selectTags: ['tag', 'value']}, token);
+	const by_name = names => names.sort();
+	const {host_counts} = await expectedFolderStats(token);
+
+	const {context, page, errors} = await newSession(browser, USERS.admin);
+	await openTree(page);
+
+	if (await page.locator('.js-hoststree-filter-reset').isEnabled()) {
+		await page.click('.js-hoststree-filter-reset');
+	}
+
+	await page.click('.js-hoststree-collapse-all');
+	await waitFilterSaved(page);
+
+	check('summary shows the total without a filter',
+		(await page.locator('#hoststree-filter-summary').innerText()) === `${api_hosts.length} hosts`);
+	check('Reset is disabled without a filter', await page.locator('.js-hoststree-filter-reset').isDisabled());
+
+	// Search by host name.
+	await page.fill('#hoststree-filter-search', 'SRV');
+	await page.waitForFunction(() => document.querySelector('#hoststree-filter-summary').classList.contains('is-filtered'));
+	const srv = by_name(api_hosts.filter(h => h.name.toLowerCase().includes('srv')).map(h => h.name));
+	check('search by host name (case-insensitive) shows exactly the matching hosts',
+		JSON.stringify(await shownHosts(page)) === JSON.stringify(srv), JSON.stringify(await shownHosts(page)));
+	check('folders with matches open automatically while searching',
+		await page.locator('.hoststree-folder:not(.is-open)').count() === 0);
+	check('summary shows "N of M hosts"',
+		(await page.locator('#hoststree-filter-summary').innerText()) === `${srv.length} of ${api_hosts.length} hosts`);
+	check('matches are highlighted', (await page.locator('mark.hoststree-mark').first().innerText()) === 'srv');
+	check('folder count shows matching/total (Milano 4/11)',
+		(await folder(page, 'Milano').locator(':scope > .hoststree-row .hoststree-count').innerText()) === '(4/11)');
+	await shot(page, 'filter-search');
+
+	// Closing a folder while filtering does not touch the saved state.
+	await folder(page, 'Roma').locator(':scope > .hoststree-row .hoststree-toggle').click();
+	check('folders can be closed while filtering',
+		!(await folder(page, 'Roma').evaluate(el => el.classList.contains('is-open'))));
+
+	// Search by folder name shows everything inside it.
+	await page.fill('#hoststree-filter-search', 'roma');
+	await page.waitForTimeout(500);
+	const roma = by_name(api_hosts.filter(h => h.tags.some(t => t.tag === 'tree' && t.value.startsWith('Roma/')))
+		.map(h => h.name));
+	check('search by folder name shows all hosts of that folder',
+		JSON.stringify(await shownHosts(page)) === JSON.stringify(roma), JSON.stringify(await shownHosts(page)));
+	check('a new search reopens folders closed during the previous one',
+		await folder(page, 'Roma').evaluate(el => el.classList.contains('is-open')));
+
+	await page.fill('#hoststree-filter-search', 'no-such-host');
+	await page.waitForTimeout(500);
+	check('no match: clear message', (await page.locator('.hoststree-empty').innerText()) === 'No hosts match the filter.');
+
+	// Escape clears the search.
+	await page.locator('#hoststree-filter-search').press('Escape');
+	check('Escape clears the search', (await page.inputValue('#hoststree-filter-search')) === ''
+		&& (await page.locator('#hoststree-filter-summary').innerText()) === `${api_hosts.length} hosts`);
+	check('after clearing, the saved expanded state is back (all collapsed)',
+		await page.locator('.hoststree-folder.is-open').count() === 0);
+
+	// Minimum severity.
+	await selectZ(page, 'hoststree-filter-severity', 3);
+	await page.waitForTimeout(300);
+	const severe = by_name(api_hosts.filter(h => h.status == 0 && (host_counts[h.hostid] || []).slice(3)
+		.some(count => count > 0)).map(h => h.name));
+	check('minimum severity Average shows hosts with Average or worse problems',
+		JSON.stringify(await shownHosts(page)) === JSON.stringify(severe), JSON.stringify(await shownHosts(page)));
+	await selectZ(page, 'hoststree-filter-severity', -1);
+
+	// Status.
+	await selectZ(page, 'hoststree-filter-status', 1);
+	await page.waitForTimeout(300);
+	check('status Disabled shows only disabled hosts', JSON.stringify(await shownHosts(page)) ===
+		JSON.stringify(by_name(api_hosts.filter(h => h.status == 1).map(h => h.name))));
+	await selectZ(page, 'hoststree-filter-status', -1);
+
+	// Maintenance + persistence in the profile.
+	await selectZ(page, 'hoststree-filter-maintenance', 1);
+	await page.waitForTimeout(300);
+	const in_maintenance = by_name(api_hosts.filter(h => h.maintenance_status == 1).map(h => h.name));
+	check('maintenance filter shows hosts in maintenance',
+		JSON.stringify(await shownHosts(page)) === JSON.stringify(in_maintenance), JSON.stringify(await shownHosts(page)));
+
+	await page.evaluate(() => view.refresh());
+	await page.waitForTimeout(500);
+	check('filter is kept after an AJAX refresh',
+		JSON.stringify(await shownHosts(page)) === JSON.stringify(in_maintenance));
+
+	await waitFilterSaved(page);
+	await page.reload();
+	await page.waitForSelector('#hoststree .hoststree-root');
+	check('filter is restored from the profile after reload',
+		JSON.stringify(await shownHosts(page)) === JSON.stringify(in_maintenance)
+			&& await page.locator('z-select#hoststree-filter-maintenance').evaluate(el => el.value) === '1');
+
+	await page.click('.js-hoststree-filter-reset');
+	check('Reset clears every filter',
+		(await page.locator('#hoststree-filter-summary').innerText()) === `${api_hosts.length} hosts`);
+	await waitFilterSaved(page);
+
+	// Endpoint validation and CSRF.
+	const csrf = await page.evaluate(() => document.documentElement.innerHTML.match(/"hoststree\.filter\.update":"(\w+)"/)?.[1]);
+	const invalid = await page.evaluate(async csrf => (await fetch('zabbix.php?action=hoststree.filter.update', {
+		method: 'POST',
+		body: new URLSearchParams({_csrf_token: csrf, filter_severity: '9', filter_status: '-1', filter_maintenance: '-1'})
+	})).json(), csrf);
+	check('filter endpoint rejects invalid values', invalid.error?.messages?.[0] === 'Invalid filter values.',
+		JSON.stringify(invalid));
+	const no_csrf = await page.evaluate(async () => (await fetch('zabbix.php?action=hoststree.filter.update', {
+		method: 'POST', body: new URLSearchParams({filter_severity: '-1', filter_status: '-1', filter_maintenance: '-1'})
+	})).json());
+	check('filter endpoint rejects requests without CSRF token', no_csrf.error?.title === 'Access denied');
+
+	check('no JavaScript errors', errors.length === 0, errors.join('\n       '));
+	await context.close();
+}
+
+async function filtersReadOnly(browser) {
+	console.log('\nFilters and search (viewer)');
+
+	const token = await apiLogin(USERS.viewer);
+	const api_hosts = await api('host.get', {output: ['name']}, token);
+
+	const {context, page, errors} = await newSession(browser, USERS.viewer);
+	await openTree(page);
+	await page.fill('#hoststree-filter-search', 'server');
+	await page.waitForTimeout(500);
+	check('viewer: search does not reveal hosts without permission ("Zabbix server")',
+		!(await shownHosts(page)).includes('Zabbix server'));
+	await page.click('.js-hoststree-filter-reset');
+	check('viewer: total counts only permitted hosts',
+		(await page.locator('#hoststree-filter-summary').innerText()) === `${api_hosts.length} hosts`);
+	await waitFilterSaved(page);
+
+	check('no JavaScript errors', errors.length === 0, errors.join('\n       '));
+	await context.close();
+}
+
 function phpLog() {
 	console.log('\nPHP / web server log');
 
@@ -588,6 +745,8 @@ try {
 	await phase1ReadOnly(browser);
 	await phase2(browser);
 	await phase2ReadOnly(browser);
+	await filters(browser);
+	await filtersReadOnly(browser);
 }
 finally {
 	await browser.close();
