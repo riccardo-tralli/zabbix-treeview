@@ -520,7 +520,6 @@
 			if (this.#isEditable(hostid)) {
 				tile.draggable = true;
 				tile.classList.add('is-draggable');
-				tile.title = <?= json_encode(_('Drag to another folder to move the host')) ?>;
 				link.draggable = false;
 			}
 
