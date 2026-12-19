@@ -25,7 +25,7 @@
 		 */
 		#refresh_error_box = null;
 
-		init({tree, hosts, expanded, filter, severities, editable, refresh_interval, csrf_tokens}) {
+		init({tree, hosts, expanded, filter, severities, editable, show_suppressed, refresh_interval, csrf_tokens}) {
 			this.#csrf_tokens = csrf_tokens;
 			this.#refresh_interval = refresh_interval * 1000;
 
@@ -39,7 +39,7 @@
 			container.addEventListener(CHostsTree.EVENT_DRAG_END, () => this.#scheduleRefresh());
 			container.addEventListener(CHostsTree.EVENT_MOVE, e => this.#moveHost(e.detail));
 
-			this.#tree = new CHostsTree(container, {tree, hosts, expanded, severities, filter, editable});
+			this.#tree = new CHostsTree(container, {tree, hosts, expanded, severities, filter, editable, show_suppressed});
 
 			this.#initFilter();
 

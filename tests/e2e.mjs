@@ -438,6 +438,26 @@ async function phase2(browser) {
 
 	await shot(page, 'severities');
 
+	// Hover shows the hint, a click goes straight to Monitoring → Problems.
+	await folder(page, 'Torino').locator(':scope > .hoststree-row .hoststree-toggle').click();
+	const torino_href = await folder(page, 'Torino').locator(':scope > .hoststree-row a.hoststree-badges')
+		.getAttribute('href').catch(() => '');
+	const torino_ids = new URL(torino_href, BASE).searchParams.getAll('hostids[]').sort();
+	const torino_expected = [await hostid(token, 'to-plc-01'), await hostid(token, 'to-plc-03')].sort();
+	check('closed folder badge links to Problems for its hosts with problems (Torino)',
+		JSON.stringify(torino_ids) === JSON.stringify(torino_expected), torino_href);
+	await tile('mi-srv-02').locator('a.hoststree-badges').click();
+	await page.waitForURL(/action=problem\.view/);
+	await page.getByText('test problem on mi-srv-02').first().waitFor({timeout: 10000}).catch(() => {});
+	const problem_hosts = await page.locator('main').innerText().catch(() => '');
+	check('clicking a host badge opens Monitoring → Problems for that host only',
+		new URL(page.url()).searchParams.getAll('hostids[]').join() === await hostid(token, 'mi-srv-02')
+			&& problem_hosts.includes('test problem on mi-srv-02')
+			&& !problem_hosts.includes('test problem on mi-srv-01'), page.url());
+	await page.goBack();
+	await page.waitForSelector('.hoststree-host');
+	await page.click('.js-hoststree-expand-all');
+
 	// Manual refresh picks up a new problem without reloading the page.
 	problems('raise', 'na-srv-01', 'disaster');
 	await waitFor(async () => (await api('problem.get', {countOutput: true, hostids: await hostid(token, 'na-srv-01')},

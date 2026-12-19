@@ -16,8 +16,8 @@ Hosts without the tag are grouped under **Unclassified**.
 - **Problem badges** on folders and hosts, in the same style as Monitoring → Hosts: one badge split into coloured
   segments with the number of active problems per severity, worst first. A folder's badge sums all hosts below
   it (each host counted once) and is shown only while the folder is closed: when it is open, the problems are
-  already visible on its hosts and sub-folders. Hover for severity names; on a host, click to open Monitoring → Problems filtered
-  by that host. Colours and names follow Administration → General → Trigger displaying options.
+  already visible on its hosts and sub-folders. Hover for severity names; click to open Monitoring → Problems
+  filtered by that host, or by the folder's hosts with problems (Ctrl/Cmd-click opens a new tab). Colours and names follow Administration → General → Trigger displaying options.
 - Disabled hosts are greyed out (dashed tile, their problems are not counted); hosts in maintenance show the
   wrench icon. Problems suppressed by maintenance are not counted unless enabled in the settings.
 - **AJAX refresh**: hosts and problems are reloaded periodically with a single request (one `host.get` and one

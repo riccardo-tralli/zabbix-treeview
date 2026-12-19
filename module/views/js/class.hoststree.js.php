@@ -84,6 +84,7 @@
 		/**
 		 * Write permissions: every host (Super admin) or the listed host IDs.
 		 */
+		#show_suppressed = false;
 		#editable_all = false;
 
 		/** @type {Set<string>} */
@@ -114,7 +115,7 @@
 		 * @param {Object}        editable    {all: boolean, hostids: string[]} hosts the user may move.
 		 */
 		constructor(container, {tree, hosts, expanded, severities, filter = {},
-				editable = {all: false, hostids: []}}) {
+				editable = {all: false, hostids: []}, show_suppressed = false}) {
 			this.#container = container;
 			this.#container.classList.add('hoststree');
 			this.#container.setAttribute('role', 'tree');
@@ -126,6 +127,7 @@
 				: tree.folders.map(folder => folder.path)
 			);
 
+			this.#show_suppressed = show_suppressed;
 			this.#editable_all = editable.all;
 			this.#editable_hostids = new Set(editable.hostids.map(String));
 
@@ -447,7 +449,7 @@
 
 			// An open folder shows its problems on the hosts and sub-folders below, so the badge would repeat them.
 			if (!is_open && stats.severity >= 0) {
-				row.appendChild(this.#makeBadges(stats.problems));
+				row.appendChild(this.#makeBadges(stats.problems, this.#problemsUrl(stats.problem_hostids)));
 			}
 
 			item.appendChild(row);
@@ -534,12 +536,7 @@
 			}
 
 			if (!is_disabled && host.severity >= 0) {
-				const url = new Curl('zabbix.php');
-				url.setArgument('action', 'problem.view');
-				url.setArgument('filter_set', '1');
-				url.setArgument('hostids[]', hostid);
-
-				tile.appendChild(this.#makeBadges(host.problems, url.getUrl()));
+				tile.appendChild(this.#makeBadges(host.problems, this.#problemsUrl([hostid])));
 			}
 
 			return tile;
@@ -562,11 +559,30 @@
 		}
 
 		/**
+		 * Monitoring → Problems filtered by the given hosts, with the same suppressed setting as the counts.
+		 *
+		 * @param {string[]} hostids
+		 */
+		#problemsUrl(hostids) {
+			const url = new Curl('zabbix.php');
+			url.setArgument('action', 'problem.view');
+			url.setArgument('filter_set', '1');
+			url.setArgument('hostids', hostids);
+
+			if (this.#show_suppressed) {
+				url.setArgument('show_suppressed', '1');
+			}
+
+			return url.getUrl();
+		}
+
+		/**
 		 * Problem count badge, highest severity first, with a hint listing severity names. Uses the Zabbix
 		 * "problem-icon-link" style: one badge split into coloured segments, as in Monitoring → Hosts.
 		 *
 		 * @param {number[]}    problems  Count per severity.
-		 * @param {string|null} href      Optional link (Monitoring → Problems filtered by host).
+		 * @param {string|null} href      Optional link (Monitoring → Problems filtered by host). The hint opens on
+		 *                                hover, a click follows the link.
 		 */
 		#makeBadges(problems, href = null) {
 			const badges = document.createElement(href !== null ? 'a' : 'span');
@@ -601,7 +617,6 @@
 
 			badges.setAttribute('aria-label', [...hint.children].map(row => row.textContent).join(', '));
 			badges.dataset.hintbox = '1';
-			badges.dataset.hintboxStatic = '1';
 			badges.dataset.hintboxHtml = hint.outerHTML;
 
 			return badges;
@@ -626,12 +641,14 @@
 			walk(folder);
 
 			const problems = new Array(CHostsTree.SEVERITY_COUNT).fill(0);
+			const problem_hostids = [];
 
 			for (const hostid of hostids) {
 				const host = this.#hosts[hostid];
 
-				if (host.status == HOST_STATUS_MONITORED) {
+				if (host.status == HOST_STATUS_MONITORED && host.severity >= 0) {
 					host.problems.forEach((count, severity) => problems[severity] += count);
+					problem_hostids.push(hostid);
 				}
 			}
 
@@ -644,7 +661,7 @@
 				}
 			}
 
-			const stats = {count: hostids.size, problems, severity};
+			const stats = {count: hostids.size, problems, severity, problem_hostids};
 			this.#folder_stats.set(folder.path, stats);
 
 			return stats;
@@ -750,6 +767,20 @@
 		}
 
 		#onClick(e) {
+			// The global Zabbix hintbox handler cancels clicks on [data-hintbox] elements, so follow badge links here.
+			const badges = e.target.closest('a.hoststree-badges');
+
+			if (badges !== null) {
+				if (e.ctrlKey || e.metaKey || e.shiftKey) {
+					window.open(badges.href, '_blank', 'noopener');
+				}
+				else {
+					window.location.href = badges.href;
+				}
+
+				return;
+			}
+
 			const toggle = e.target.closest('.js-hoststree-toggle');
 
 			if (toggle === null) {

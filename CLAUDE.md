@@ -143,6 +143,9 @@ The e2e suite raises/resolves problems itself and resets the module config to `{
   (`closedFolderStats`). `data-severity`
   on folders/tiles keeps the worst severity for tests and future use.
 - Hints: `data-hintbox`, `data-hintbox-static`, `data-hintbox-html|contents`; `hintBox.deleteAll()` on re-render.
+  The global hintbox handler returns false on click of any `[data-hintbox=1]`, so a link with a hint does not
+  navigate: badges (hover hint, user decision) are followed in `CHostsTree.#onClick` (Ctrl/Cmd/Shift → new tab).
+  Badge links: `problem.view` with `hostids[]` (host, or folder hosts with problems) + `show_suppressed` if configured.
 - Settings dialog: `PopUp('hoststree.settings.edit', {}, {dialogueid: 'hoststree-settings'})`; the overlay turns
   Enter into a click on the `isSubmit` button, so do not add a form submit listener.
 - Markup: nested `ul.hoststree-list > li.hoststree-node` (`.hoststree-folder` with `.hoststree-row`, or
