@@ -329,8 +329,34 @@ async function expectedFolderStats(token) {
 	return {folders: result, host_counts};
 }
 
-async function treeFolderStats(page) {
-	return page.evaluate(() => Object.fromEntries([...document.querySelectorAll('.hoststree-folder')].map(el => {
+/**
+ * Severity and badge counts of every folder, each read while the folder is closed (open folders have no badge):
+ * starting from everything collapsed, read one level, open it, read the next level, and so on.
+ */
+async function closedFolderStats(page) {
+	await page.click('.js-hoststree-collapse-all');
+
+	const result = {};
+
+	for (let level = 1; ; level++) {
+		const stats = await treeFolderStats(page, level);
+
+		if (Object.keys(stats).length == 0) {
+			return result;
+		}
+
+		Object.assign(result, stats);
+
+		for (const path of Object.keys(stats)) {
+			await folder(page, path).locator(':scope > .hoststree-row .hoststree-toggle').click();
+		}
+	}
+}
+
+async function treeFolderStats(page, level) {
+	return page.evaluate(level => Object.fromEntries([...document.querySelectorAll(
+		`.hoststree-folder[aria-level="${level}"]`
+	)].map(el => {
 		const counts = [0, 0, 0, 0, 0, 0];
 
 		el.querySelectorAll(':scope > .hoststree-row .hoststree-badge').forEach(badge => {
@@ -338,7 +364,7 @@ async function treeFolderStats(page) {
 		});
 
 		return [el.dataset.path, {counts, severity: Number(el.dataset.severity)}];
-	})));
+	})), level);
 }
 
 async function setModuleConfig(token, config) {
@@ -357,25 +383,34 @@ async function phase2(browser) {
 
 	const {context, page, errors} = await newSession(browser, USERS.admin);
 	await openTree(page);
-	await page.click('.js-hoststree-expand-all');
 
 	const expected = await expectedFolderStats(token);
-	const actual = await treeFolderStats(page);
+	const actual = await closedFolderStats(page);
 	const mismatches = Object.keys(expected.folders).filter(path =>
 		JSON.stringify(expected.folders[path]) !== JSON.stringify(actual[path]));
-	check('every folder: worst severity and badge counts match problem.get + trigger.get',
+	check('every closed folder: worst severity and badge counts match problem.get + trigger.get',
 		mismatches.length == 0 && Object.keys(actual).length == Object.keys(expected.folders).length,
 		mismatches.map(p => `${p}: expected ${JSON.stringify(expected.folders[p])}, got ${JSON.stringify(actual[p])}`)
 			.join('\n       '));
 
 	check('folder inherits the worst child severity (Milano = Disaster)', actual['Milano']?.severity === 5);
-	check('folder without problems has no colour (Napoli)', actual['Napoli']?.severity === -1);
+	check('folder without problems has no badge (Napoli)', actual['Napoli']?.severity === -1
+		&& JSON.stringify(actual['Napoli'].counts) === '[0,0,0,0,0,0]');
+
+	await page.click('.js-hoststree-expand-all');
+	check('open folders show no badge (problems are shown on their hosts)',
+		await page.locator('.hoststree-folder.is-open > .hoststree-row .hoststree-badges').count() === 0);
+	await folder(page, 'Torino').locator(':scope > .hoststree-row .hoststree-toggle').click();
+	check('closing a folder shows its badge again (Torino)',
+		await folder(page, 'Torino').locator(':scope > .hoststree-row .hoststree-badges').count() === 1);
+	await page.click('.js-hoststree-expand-all');
 
 	const tile = name => page.locator('.hoststree-host', {has: page.locator('.hoststree-host-name', {hasText: name})})
 		.first();
 	check('host tile is not coloured, its badge carries the severity (mi-srv-02 = Average)',
 		await tile('mi-srv-02').evaluate(el => el.dataset.severity === '3' && !el.classList.contains('average-bg')));
 	check('folder names are not coloured', await page.locator('.hoststree-folder-name[class*="-bg"]').count() === 0);
+	await folder(page, 'Milano').locator(':scope > .hoststree-row .hoststree-toggle').click();
 	check('badges use the Zabbix joined badge style (problem-icon-link, white text, no gap)',
 		await page.locator('.hoststree-folder[data-path="Milano"] > .hoststree-row .hoststree-badges').evaluate(el => {
 			const items = [...el.querySelectorAll('.problem-icon-list-item')];
@@ -384,6 +419,7 @@ async function phase2(browser) {
 			return el.classList.contains('problem-icon-link') && items.length === 5 && Math.abs(gap) < 0.5
 				&& getComputedStyle(items[0]).color === 'rgb(255, 255, 255)';
 		}));
+	await folder(page, 'Milano').locator(':scope > .hoststree-row .hoststree-toggle').click();
 	check('host badges list each severity (mi-srv-02: Average 1, Warning 1)',
 		JSON.stringify(await tile('mi-srv-02').locator('.hoststree-badge').allInnerTexts()) === '["1","1"]');
 	check('host badges link to Monitoring → Problems for the host',
@@ -503,14 +539,13 @@ async function phase2ReadOnly(browser) {
 
 	const {context, page, errors} = await newSession(browser, USERS.viewer);
 	await openTree(page);
-	await page.click('.js-hoststree-expand-all');
 
 	const token = await apiLogin(USERS.viewer);
 	const expected = await expectedFolderStats(token);
-	const actual = await treeFolderStats(page);
+	const actual = await closedFolderStats(page);
 	const mismatches = Object.keys(expected.folders).filter(path =>
 		JSON.stringify(expected.folders[path]) !== JSON.stringify(actual[path]));
-	check('viewer: colours and badges match what the viewer may see', mismatches.length == 0, mismatches.join(', '));
+	check('viewer: badges match what the viewer may see', mismatches.length == 0, mismatches.join(', '));
 
 	check('viewer has no settings button', await page.locator('.js-hoststree-settings').count() === 0);
 
