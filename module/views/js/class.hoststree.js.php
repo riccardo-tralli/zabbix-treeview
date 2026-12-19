@@ -159,10 +159,8 @@
 				: <?= json_encode(_('Expand')) ?>
 			);
 
-			// Folder label coloured with the worst severity found below it.
 			const name = document.createElement('span');
 			name.classList.add('hoststree-folder-name', 'js-hoststree-toggle');
-			this.#applySeverity(name, stats.severity);
 			name.textContent = folder.unclassified ? <?= json_encode(_('Unclassified')) ?> : folder.name;
 			name.title = folder.unclassified
 				? <?= json_encode(_('Hosts without the tree tag')) ?>
@@ -233,10 +231,6 @@
 			tile.setAttribute('role', 'treeitem');
 			tile.setAttribute('aria-level', level);
 
-			if (!is_disabled) {
-				this.#applySeverity(tile, host.severity);
-			}
-
 			const link = document.createElement('a');
 			link.classList.add(ZBX_STYLE_LINK_ACTION, 'hoststree-host-name');
 			link.href = 'javascript:void(0);';
@@ -283,18 +277,18 @@
 		}
 
 		/**
-		 * Problem count badges, highest severity first, with a hint listing severity names.
+		 * Problem count badge, highest severity first, with a hint listing severity names. Uses the Zabbix
+		 * "problem-icon-link" style: one badge split into coloured segments, as in Monitoring → Hosts.
 		 *
 		 * @param {number[]}    problems  Count per severity.
 		 * @param {string|null} href      Optional link (Monitoring → Problems filtered by host).
 		 */
 		#makeBadges(problems, href = null) {
 			const badges = document.createElement(href !== null ? 'a' : 'span');
-			badges.classList.add('hoststree-badges');
+			badges.classList.add(ZBX_STYLE_PROBLEM_ICON_LINK, 'hoststree-badges');
 
 			if (href !== null) {
 				badges.href = href;
-				badges.classList.add(ZBX_STYLE_PROBLEM_ICON_LINK);
 			}
 
 			const hint = document.createElement('div');
@@ -326,12 +320,6 @@
 			badges.dataset.hintboxHtml = hint.outerHTML;
 
 			return badges;
-		}
-
-		#applySeverity(element, severity) {
-			if (severity >= 0) {
-				element.classList.add('hoststree-has-problems', this.#severities[severity].style);
-			}
 		}
 
 		/**

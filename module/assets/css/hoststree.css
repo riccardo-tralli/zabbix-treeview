@@ -190,8 +190,7 @@
 	box-sizing: border-box;
 }
 
-/* Only uncoloured tiles: this selector is more specific than Zabbix's severity classes. */
-.hoststree-host:not(.hoststree-has-problems):hover {
+.hoststree-host:hover {
 	background-color: var(--hoststree-tile-hover);
 }
 
@@ -201,27 +200,7 @@
 	text-overflow: ellipsis;
 }
 
-/* ---- Problem colours ------------------------------------------------------------------------------------------
- * The background comes from Zabbix's global severity classes (na-bg … disaster-bg), which follow the colours
- * configured in Administration → General. Text is kept dark for contrast on every theme. */
-
-.hoststree-has-problems,
-.hoststree-has-problems .hoststree-host-name {
-	color: #1f2c33;
-}
-
-.hoststree-folder-name.hoststree-has-problems {
-	padding: 1px 6px;
-	border-radius: 3px;
-}
-
-.hoststree-host.hoststree-has-problems {
-	border-color: rgba(0, 0, 0, 0.25);
-}
-
-.hoststree-host.hoststree-has-problems:hover {
-	filter: brightness(0.95);
-}
+/* ---- Host states ----------------------------------------------------------------------------------------------- */
 
 .hoststree-host.is-disabled {
 	border-style: dashed;
@@ -237,25 +216,17 @@
 	margin: 0 -4px 0 2px;
 }
 
-/* ---- Problem badges --------------------------------------------------------------------------------------------- */
+/* ---- Problem badges ---------------------------------------------------------------------------------------------
+ * Look and colours come from Zabbix's own "problem-icon-link" + "status-*-bg" classes (joined segments,
+ * white text, configured severity colours); only the placement is set here. */
 
 .hoststree-badges {
-	display: inline-flex;
-	align-items: center;
-	gap: 2px;
+	flex: none;
 	margin-left: 6px;
-	text-decoration: none;
-	white-space: nowrap;
 }
 
 .hoststree-host .hoststree-badges {
-	margin-right: -6px;
-}
-
-.hoststree .hoststree-badge {
-	margin: 0;
-	border: 1px solid rgba(0, 0, 0, 0.2);
-	color: #1f2c33;
+	margin-right: -4px;
 }
 
 .hoststree-badges-hint > div {
@@ -269,7 +240,6 @@
 	height: 10px;
 	margin-right: 6px;
 	vertical-align: middle;
-	border: 1px solid rgba(0, 0, 0, 0.2);
 }
 
 .hoststree-empty {
