@@ -14,12 +14,22 @@
 		#csrf_tokens = {};
 		#save_timeout = null;
 
-		init({tree, hosts, expanded, csrf_tokens}) {
+		#refresh_interval = 0;
+		#refresh_timeout = null;
+		#refresh_controller = null;
+
+		/**
+		 * Message box shown while refreshing fails; removed after the next successful refresh.
+		 */
+		#refresh_error_box = null;
+
+		init({tree, hosts, expanded, severities, refresh_interval, csrf_tokens}) {
 			this.#csrf_tokens = csrf_tokens;
+			this.#refresh_interval = refresh_interval * 1000;
 
 			const container = document.getElementById('hoststree');
 
-			this.#tree = new CHostsTree(container, {tree, hosts, expanded});
+			this.#tree = new CHostsTree(container, {tree, hosts, expanded, severities});
 
 			container.addEventListener(CHostsTree.EVENT_TOGGLE, e => this.#scheduleStateSave(e.detail.expanded));
 
@@ -27,6 +37,104 @@
 				.addEventListener('click', () => this.#tree.expandAll());
 			document.querySelector('.js-hoststree-collapse-all')
 				.addEventListener('click', () => this.#tree.collapseAll());
+			document.querySelector('.js-hoststree-settings')
+				?.addEventListener('click', e => this.#openSettings(e.currentTarget));
+
+			// Do not poll in background tabs; refresh as soon as the tab becomes visible again.
+			document.addEventListener('visibilitychange', () => {
+				if (document.visibilityState === 'visible') {
+					this.refresh();
+				}
+				else {
+					this.#stopRefresh();
+				}
+			});
+
+			this.#setUpdated(new Date());
+			this.#scheduleRefresh();
+		}
+
+		/**
+		 * Reload hosts and problems (one host.get + one problem.get on the server) and re-render.
+		 */
+		async refresh() {
+			this.#stopRefresh();
+
+			const controller = new AbortController();
+			this.#refresh_controller = controller;
+
+			const url = new Curl('zabbix.php');
+			url.setArgument('action', 'hoststree.view.refresh');
+
+			try {
+				const data = await this.#request(url.getUrl(), {signal: controller.signal});
+
+				this.#tree.setData(data);
+				this.#setUpdated(new Date());
+				this.#clearRefreshError();
+			}
+			catch (error) {
+				if (controller.signal.aborted) {
+					return;
+				}
+
+				this.#showRefreshError(error);
+			}
+			finally {
+				if (this.#refresh_controller === controller) {
+					this.#refresh_controller = null;
+					this.#scheduleRefresh();
+				}
+			}
+		}
+
+		#scheduleRefresh() {
+			clearTimeout(this.#refresh_timeout);
+
+			if (this.#refresh_interval > 0 && document.visibilityState === 'visible') {
+				this.#refresh_timeout = setTimeout(() => this.refresh(), this.#refresh_interval);
+			}
+		}
+
+		#stopRefresh() {
+			clearTimeout(this.#refresh_timeout);
+			this.#refresh_timeout = null;
+
+			if (this.#refresh_controller !== null) {
+				this.#refresh_controller.abort();
+				this.#refresh_controller = null;
+			}
+		}
+
+		#setUpdated(date) {
+			const element = document.getElementById('hoststree-updated');
+
+			element.textContent = `${<?= json_encode(_('Updated')) ?>}: ${date.toLocaleTimeString()}`;
+			element.classList.remove('is-stale');
+		}
+
+		#showRefreshError({title, messages = []}) {
+			this.#clearRefreshError();
+
+			this.#refresh_error_box = makeMessageBox('bad', messages,
+				title || <?= json_encode(_('Cannot refresh the hosts tree')) ?>
+			)[0];
+
+			addMessage(this.#refresh_error_box);
+			document.getElementById('hoststree-updated').classList.add('is-stale');
+		}
+
+		#clearRefreshError() {
+			this.#refresh_error_box?.remove();
+			this.#refresh_error_box = null;
+		}
+
+		#openSettings(trigger_element) {
+			PopUp('hoststree.settings.edit', {}, {
+				dialogueid: 'hoststree-settings',
+				dialogue_class: 'modal-popup-generic',
+				trigger_element
+			});
 		}
 
 		#scheduleStateSave(expanded) {
@@ -47,17 +155,28 @@
 		/**
 		 * POST to a module action and return the decoded JSON; rejects with {title, messages}.
 		 */
-		async #post(action, body) {
+		#post(action, body) {
 			const url = new Curl('zabbix.php');
 			url.setArgument('action', action);
 
+			return this.#request(url.getUrl(), {method: 'POST', body});
+		}
+
+		async #request(url, options = {}) {
 			let response;
 
 			try {
-				response = await fetch(url.getUrl(), {method: 'POST', body});
+				response = await fetch(url, options);
 			}
 			catch (exception) {
-				throw {title: <?= json_encode(_('Unexpected server error.')) ?>, messages: [String(exception)]};
+				if (options.signal?.aborted) {
+					throw exception;
+				}
+
+				throw {
+					title: <?= json_encode(_('Cannot connect to the Zabbix frontend.')) ?>,
+					messages: [String(exception)]
+				};
 			}
 
 			let data;
@@ -68,7 +187,7 @@
 			catch (exception) {
 				throw {
 					title: <?= json_encode(_('Unexpected server error.')) ?>,
-					messages: [`HTTP ${response.status} ${response.statusText}`]
+					messages: [`HTTP ${response.status} ${response.statusText}`.trim()]
 				};
 			}
 

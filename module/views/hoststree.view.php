@@ -27,8 +27,29 @@ $controls = (new CList())
 		(new CSimpleButton(_('Collapse all')))
 			->addClass(ZBX_STYLE_BTN_ALT)
 			->addClass('js-hoststree-collapse-all')
-	)
-	->addItem(get_icon('kioskmode', ['mode' => $web_layout_mode]));
+	);
+
+if ($data['can_configure']) {
+	$controls->addItem(
+		(new CSimpleButton())
+			->addClass(ZBX_STYLE_BTN_ICON)
+			->addClass(ZBX_ICON_COG_FILLED)
+			->addClass('js-hoststree-settings')
+			->setTitle(_('Settings'))
+			->setAttribute('aria-label', _('Settings'))
+	);
+}
+
+$controls->addItem(get_icon('kioskmode', ['mode' => $web_layout_mode]));
+
+$toolbar_info = [
+	_('Folders from host tag'), ': ', (new CSpan($data['tag']))->addClass('hoststree-tag'),
+	' · ', _s('Refresh every %1$s', secondsToPeriod($data['refresh_interval']))
+];
+
+if ($data['show_suppressed']) {
+	$toolbar_info[] = ' · '._('suppressed problems included');
+}
 
 (new CHtmlPage())
 	->setTitle(_('Hosts tree'))
@@ -41,9 +62,13 @@ $controls = (new CList())
 			->addItem(
 				(new CDiv())
 					->addClass('hoststree-toolbar')
+					->addItem((new CSpan($toolbar_info))->addClass(ZBX_STYLE_GREY))
 					->addItem(
-						(new CSpan([_('Folders from host tag'), ': ', (new CSpan($data['tag']))->addClass('hoststree-tag')]))
+						(new CSpan())
+							->setId('hoststree-updated')
 							->addClass(ZBX_STYLE_GREY)
+							->addClass('hoststree-updated')
+							->setAttribute('aria-live', 'polite')
 					)
 			)
 			->addItem((new CDiv())->setId('hoststree'))
@@ -55,6 +80,8 @@ $controls = (new CList())
 		'tree' => $data['tree'],
 		'hosts' => (object) $data['hosts'],
 		'expanded' => $data['expanded'],
+		'severities' => $data['severities'],
+		'refresh_interval' => $data['refresh_interval'],
 		'csrf_tokens' => $data['csrf_tokens']
 	]).');
 '))

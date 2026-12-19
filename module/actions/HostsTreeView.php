@@ -6,7 +6,8 @@ use APP,
 	CController,
 	CControllerResponseData,
 	CCsrfTokenHelper,
-	CRoleHelper;
+	CRoleHelper,
+	CSeverityHelper;
 use Modules\HostsTree\Includes\HostsTreeData,
 	Modules\HostsTree\Includes\TreeState;
 
@@ -32,9 +33,23 @@ class HostsTreeView extends CController {
 		$module = APP::ModuleManager()->getActionModule();
 		$tag = $module->getTreeTag();
 
-		$response = new CControllerResponseData(HostsTreeData::get($tag) + [
+		$severities = [];
+
+		foreach (CSeverityHelper::getSeverities() as $severity) {
+			$severities[$severity['value']] = [
+				'name' => $severity['label'],
+				'style' => $severity['style'],
+				'status_style' => CSeverityHelper::getStatusStyle($severity['value'])
+			];
+		}
+
+		$response = new CControllerResponseData(HostsTreeData::get($tag, $module->getShowSuppressed()) + [
 			'tag' => $tag,
 			'expanded' => TreeState::getExpanded(),
+			'severities' => $severities,
+			'refresh_interval' => $module->getEffectiveRefreshInterval(),
+			'show_suppressed' => $module->getShowSuppressed(),
+			'can_configure' => $this->getUserType() == USER_TYPE_SUPER_ADMIN,
 			'csrf_tokens' => [
 				'hoststree.state.update' => CCsrfTokenHelper::get('hoststree.state.update')
 			]

@@ -4,7 +4,7 @@
 	"type": "module",
 	"name": "Hosts tree",
 	"namespace": "HostsTree",
-	"version": "0.1.0",
+	"version": "0.2.0",
 	"author": "Riccardo Tralli",
 	"url": "",
 	"description": "Monitoring → Hosts tree: hosts organised in folders built from a host tag (e.g. tree=Milano/LAN/Server).",
@@ -14,12 +14,27 @@
 			"view": "hoststree.view",
 			"layout": "layout.htmlpage"
 		},
+		"hoststree.view.refresh": {
+			"class": "HostsTreeViewRefresh",
+			"layout": "layout.json"
+		},
 		"hoststree.state.update": {
 			"class": "HostsTreeStateUpdate",
+			"layout": "layout.json"
+		},
+		"hoststree.settings.edit": {
+			"class": "HostsTreeSettingsEdit",
+			"view": "hoststree.settings.edit",
+			"layout": "layout.json"
+		},
+		"hoststree.settings.update": {
+			"class": "HostsTreeSettingsUpdate",
 			"layout": "layout.json"
 		}
 	},
 	"config": {
-		"tag": "tree"
+		"tag": "tree",
+		"refresh_interval": 0,
+		"show_suppressed": 0
 	}
 }
