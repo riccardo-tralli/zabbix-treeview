@@ -25,8 +25,13 @@ severity() {
 }
 
 # Reads "<host> <key> <value>" lines on stdin and sends them in one batch.
+# zabbix_sender exits with 2 when only some values were accepted (e.g. items of the disabled host):
+# that is expected here, so only other non-zero codes are errors.
 send() {
-	docker exec -i "$CONTAINER" zabbix_sender -z 127.0.0.1 -i - | tail -n 1
+	local output status=0
+	output=$(docker exec -i "$CONTAINER" zabbix_sender -z 127.0.0.1 -i -) || status=$?
+	grep -E '^(Response|sent)' <<<"$output" | sed -E 's/^Response from "[^"]*": //'
+	[[ $status -eq 0 || $status -eq 2 ]]
 }
 
 line() { printf '%s treeview.problem[%s] %s\n' "$1" "$2" "$3"; }
