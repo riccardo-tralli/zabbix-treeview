@@ -11,7 +11,7 @@ use Modules\HostsTree\Includes\HostsTreeData,
 	Modules\HostsTree\Includes\TreeState;
 
 /**
- * JSON data for the periodic refresh of the tree: one host.get and one problem.get.
+ * JSON data for the periodic refresh of the tree (host.get, problem.get, trigger.get, see HostsTreeData).
  */
 class HostsTreeViewRefresh extends CController {
 

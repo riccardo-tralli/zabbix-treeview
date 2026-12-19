@@ -6,7 +6,7 @@ namespace Modules\HostsTree\Includes;
  * Counts active problems per host and severity.
  *
  * problem.get cannot return hosts, so problems are matched to hosts through their trigger
- * (problem.objectid) using the trigger IDs returned by host.get selectTriggers. A trigger whose
+ * (problem.objectid): the caller puts the problem triggers of each host in its "triggers" list. A trigger whose
  * expression uses items of several hosts counts for each of them, like in Monitoring → Problems.
  */
 class ProblemAggregator {

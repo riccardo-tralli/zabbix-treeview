@@ -85,8 +85,9 @@ class HostsTreeView extends CController {
 			return ['enabled' => true, 'all' => true, 'hostids' => []];
 		}
 
+		// Editable hosts are a subset of the readable ones shown in the tree: no need to pass thousands of IDs.
 		$editable = $hostids
-			? API::Host()->get(['output' => [], 'hostids' => $hostids, 'editable' => true, 'preservekeys' => true])
+			? API::Host()->get(['output' => [], 'editable' => true, 'preservekeys' => true])
 			: [];
 
 		return ['enabled' => true, 'all' => false, 'hostids' => array_map('strval', array_keys($editable))];

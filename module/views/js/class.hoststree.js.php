@@ -206,6 +206,16 @@
 			this.#tree = tree;
 			this.#hosts = hosts;
 
+			// The server omits default values (no problems, not in maintenance) to keep the payload small.
+			const no_problems = new Array(CHostsTree.SEVERITY_COUNT).fill(0);
+
+			for (const host of Object.values(hosts)) {
+				host.maintenance_status ??= <?= HOST_MAINTENANCE_STATUS_OFF ?>;
+				host.maintenance_type ??= <?= MAINTENANCE_TYPE_NORMAL ?>;
+				host.problems ??= no_problems;
+				host.unacknowledged ??= host.problems;
+			}
+
 			this.#total_counts.clear();
 			this.#folders.clear();
 
@@ -522,7 +532,7 @@
 		 * Problem counts of a host as shown: all problems, or the unacknowledged ones only.
 		 */
 		#hostProblems(host) {
-			return this.#filter.acknowledgement == 1 ? (host.unacknowledged ?? host.problems) : host.problems;
+			return this.#filter.acknowledgement == 1 ? host.unacknowledged : host.problems;
 		}
 
 		#hostSeverity(host) {
@@ -785,7 +795,7 @@
 			}
 
 			if (!is_disabled && severity >= 0) {
-				const acknowledged = this.#filter.acknowledgement == 1 || host.unacknowledged === undefined
+				const acknowledged = this.#filter.acknowledgement == 1
 					? null
 					: host.problems.map((count, i) => count - host.unacknowledged[i]);
 
@@ -952,7 +962,7 @@
 					host_problems.forEach((count, severity) => problems[severity] += count);
 					problem_hostids.push(hostid);
 
-					if (acknowledged !== null && host.unacknowledged !== undefined) {
+					if (acknowledged !== null) {
 						host.problems.forEach((count, severity) =>
 							acknowledged[severity] += count - host.unacknowledged[severity]
 						);

@@ -90,7 +90,7 @@
 		}
 
 		/**
-		 * Reload hosts and problems (one host.get + one problem.get on the server) and re-render.
+		 * Reload hosts and problems (one request; a fixed number of API calls on the server) and re-render.
 		 */
 		async refresh() {
 			if (this.#tree.isDragging()) {
