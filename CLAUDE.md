@@ -96,6 +96,14 @@ cd tests && npm install && node e2e.mjs            # must end with "0 failed"
 - Profile: `web.hoststree.expanded` (array of paths, PROFILE_TYPE_STR) + `web.hoststree.expanded.saved`
   (int flag; absent → top-level folders expanded by default).
 
+## UI notes
+
+- Markup: nested `ul.hoststree-list > li.hoststree-node` (`.hoststree-folder` with `.hoststree-row`, or
+  `.hoststree-hosts` holding `.hoststree-tiles > .hoststree-host` tiles). Hosts of a folder come first,
+  then sub-folders. Connector lines are `::before`/`::after` on nested nodes, joined at `--hoststree-joint`.
+- Theme `button` rules set `min-width: 24px`; module buttons need selectors scoped under `.hoststree`.
+- CSS URL is cache-busted with the file mtime (`?v=`).
+
 ## Conventions
 
 - Commits: small, atomic, English, prefix `feat|fix|ui|core|docs|test|chore|refactor: short description`,

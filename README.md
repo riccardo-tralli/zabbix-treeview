@@ -10,6 +10,8 @@ Hosts without the tag are grouped under **Unclassified**.
 
 - Folder tree from a host tag (default `tree`, separator `/`); empty segments and surrounding spaces are ignored
   (`" Milano / LAN//Server "` → `Milano/LAN/Server`). A host with several `tree` tags appears in each folder.
+- Real tree layout: square **+ / −** expanders and dashed connector lines show the hierarchy; the hosts of a
+  folder are shown as tiles side by side, above its sub-folders.
 - Folders sorted naturally (case-insensitive); each folder shows the number of hosts below it.
 - Expanded/collapsed folders are saved in the user profile, so the tree reopens the way you left it.
   Until you change anything, top-level folders are expanded.
