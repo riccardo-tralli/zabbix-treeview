@@ -36,6 +36,18 @@ check('movePaths drops duplicates', ['Roma/Empty'], TreeState::movePaths(['Milan
 check('removePaths removes the folder and its sub-folders', ['Milanese', 'Roma/Empty'],
 	TreeState::removePaths($paths, 'Milano')
 );
+check('keepParentPath keeps the parent of a deleted nested folder', ['Roma/Empty', 'Genova/Porto'],
+	TreeState::keepParentPath(['Roma/Empty'], 'Genova/Porto/Molo', false)
+);
+check('keepParentPath: no parent for a top-level folder', ['Roma/Empty'],
+	TreeState::keepParentPath(['Roma/Empty'], 'Genova', false)
+);
+check('keepParentPath: parent kept by its hosts', ['Roma/Empty'],
+	TreeState::keepParentPath(['Roma/Empty'], 'Milano/Empty', true)
+);
+check('keepParentPath: parent kept by another empty folder inside it', ['Roma/Empty', 'Roma/Other'],
+	TreeState::keepParentPath(['Roma/Empty', 'Roma/Other'], 'Roma/Gone', false)
+);
 check('removeAncestorPaths removes the folder and its parents', ['Milano/New', 'Milanese', 'Roma/Empty'],
 	TreeState::removeAncestorPaths(array_merge($paths, ['Milano/LAN']), 'Milano/LAN/Empty')
 );

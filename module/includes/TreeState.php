@@ -164,6 +164,38 @@ class TreeState {
 	}
 
 	/**
+	 * Empty folders after $folder was deleted from them: the parent folder stays as an empty folder when nothing
+	 * else keeps it in the tree (no hosts below it, no other empty folder inside it), so that deleting the last
+	 * folder of a nested path removes one level only.
+	 *
+	 * @param string[] $paths              Empty folders, $folder already removed.
+	 * @param string   $folder             Deleted folder.
+	 * @param bool     $parent_has_hosts   Whether hosts are placed in the parent folder or below it.
+	 *
+	 * @return string[]
+	 */
+	public static function keepParentPath(array $paths, string $folder, bool $parent_has_hosts): array {
+		$segments = TreeBuilder::splitPath($folder);
+		array_pop($segments);
+
+		if (!$segments || $parent_has_hosts) {
+			return $paths;
+		}
+
+		$parent = implode(TreeBuilder::SEPARATOR, $segments);
+
+		foreach ($paths as $path) {
+			if ($path === $parent || TagMover::isInside($path, $parent)) {
+				return $paths;
+			}
+		}
+
+		$paths[] = $parent;
+
+		return $paths;
+	}
+
+	/**
 	 * Whether a client supplied value can be stored as a folder path.
 	 */
 	public static function isValidPath($path): bool {

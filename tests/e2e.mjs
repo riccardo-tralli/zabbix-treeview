@@ -1295,6 +1295,40 @@ async function phase4(browser) {
 	response = await postAction(page, 'hoststree.folder.delete', {data: {path: 'Genova'}});
 	check('a folder with hosts cannot be deleted', response.error?.messages?.[0]?.includes('not empty'), JSON.stringify(response));
 
+	// A full path creates the whole tree; deleting removes one level at a time.
+	await page.click('.js-hoststree-new-folder');
+	await page.fill('#hoststree-folder-name', ' Savona / Porto// Molo ');
+	await clearMessages(page);
+	await submitDialog(page, 'Create');
+	message = await nextMessage(page);
+	check('"New folder" with a path creates every level, normalized, and shows it',
+		message.includes('Folder "Savona/Porto/Molo" created.')
+			&& await folder(page, 'Savona/Porto/Molo').isVisible()
+			&& await folder(page, 'Savona').evaluate(el => el.classList.contains('is-open'))
+			&& await folder(page, 'Savona/Porto').evaluate(el => el.classList.contains('is-open')), message);
+
+	menu = await folderMenu(page, 'Savona/Porto/Molo');
+	await menu.locator('a', {hasText: 'New subfolder'}).click();
+	await page.fill('#hoststree-folder-name', 'A/B');
+	await submitDialog(page, 'Create');
+	message = await nextMessage(page);
+	check('"New subfolder" accepts a path too', message.includes('Folder "Savona/Porto/Molo/A/B" created.')
+		&& await folder(page, 'Savona/Porto/Molo/A/B').count() === 1, message);
+
+	for (const path of ['Savona/Porto/Molo/A/B', 'Savona/Porto/Molo/A', 'Savona/Porto/Molo', 'Savona/Porto']) {
+		await clearMessages(page);
+		response = await postAction(page, 'hoststree.folder.delete', {data: {path}});
+		check(`deleting "${path}" keeps its parent folder`, response.success !== undefined, JSON.stringify(response));
+	}
+
+	await openTree(page);
+	check('deleting nested empty folders removes one level at a time',
+		await folder(page, 'Savona').count() === 1 && await folder(page, 'Savona/Porto').count() === 0);
+	response = await postAction(page, 'hoststree.folder.delete', {data: {path: 'Savona'}});
+	await openTree(page);
+	check('deleting the last level removes the folder', response.success !== undefined
+		&& await folder(page, 'Savona').count() === 0, JSON.stringify(response));
+
 	// Select hosts from the folder menu.
 	menu = await folderMenu(page, 'Milano/LAN/Printer');
 	await menu.locator('a', {hasText: 'Select hosts'}).click();

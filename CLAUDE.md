@@ -137,7 +137,9 @@ The e2e suite raises/resolves problems itself and resets the module config to `{
 - Profile: `web.hoststree.expanded` (array of paths, PROFILE_TYPE_STR) + `web.hoststree.expanded.saved`
   (int flag; absent → top-level folders expanded by default), `web.hoststree.filter.*` (see Filters),
   `web.hoststree.folders` (empty folders created by the user; removed when hosts are moved in, see
-  `TreeState::removeAncestorPaths`). `TreeBuilder::build($hosts, $tag, $extra_paths)` adds them to the tree.
+  `TreeState::removeAncestorPaths`). Only leaf paths are stored: "New folder" accepts a path (`a/b/c`) and the
+  parents exist as its ancestors; deleting a leaf stores its parent if nothing else keeps it
+  (`TreeState::keepParentPath`). `TreeBuilder::build($hosts, $tag, $extra_paths)` adds them to the tree.
 
 ## Filters
 

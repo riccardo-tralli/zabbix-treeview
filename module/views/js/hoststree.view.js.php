@@ -458,13 +458,22 @@
 			const [input] = view.constructor.#textBox('hoststree-folder-name');
 			const form = view.constructor.#form(
 				view.constructor.#formRow(<?= json_encode(_('Name')) ?>, [input,
-					view.constructor.#hint(<?= json_encode(_('The folder stays visible only to you until hosts are moved into it.')) ?>)
+					view.constructor.#hint(sprintf(
+						<?= json_encode(_('Use "%1$s" to create nested folders, e.g. Genova/LAN/Server. New folders stay visible only to you until hosts are moved into them.')) ?>,
+						CHostsTree.SEPARATOR
+					))
 				], input.id)
 			);
 
 			this.#openDialog(title, form, <?= json_encode(_('Create')) ?>, async () => {
 				const error_title = <?= json_encode(_('Cannot create folder')) ?>;
-				const path = view.constructor.#join(parent, view.constructor.#validateName(input.value, error_title));
+				const name = view.constructor.#normalizePath(input.value);
+
+				if (name === '') {
+					throw {title: error_title, messages: [<?= json_encode(_('Enter a folder name.')) ?>]};
+				}
+
+				const path = view.constructor.#join(parent, name);
 
 				view.constructor.#checkLength(path, error_title);
 

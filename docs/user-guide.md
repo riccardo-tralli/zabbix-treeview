@@ -107,12 +107,15 @@ The folder menu opens with the ⋯ button on a folder row, a right click, or the
 - **New subfolder…**, **Rename…**, **Move to…** and **Delete** (empty folders only).
 
 **New folder** in the page header creates a top-level folder. Folders can also be dragged onto another folder.
+The name of a new folder or subfolder can be a path, such as `Genova/LAN/Server`: every missing level is created
+and the new folder is shown open.
 
 - Renaming or moving a folder rewrites the tag of every host inside it, sub-folders included, in one
   `host.update`. It is all or nothing: if you cannot change every host in the folder, or a tag inside was created
   by host discovery, nothing is changed and the hosts are listed.
 - A folder exists as long as hosts are in it. A new folder starts empty and is kept in your user profile (visible
   only to you) until you move hosts into it.
+- Deleting an empty folder removes that level only: its parent stays, even when it is empty too.
 
 ## Limitations
 

@@ -50,6 +50,12 @@ class HostsTreeFolderDelete extends HostsTreeEditBase {
 			return;
 		}
 
+		// Deleting the last folder of a nested empty path removes one level only: its parent stays.
+		$parent = implode(TreeBuilder::SEPARATOR, array_slice(TreeBuilder::splitPath($path), 0, -1));
+		$remaining = TreeState::keepParentPath($remaining, $path,
+			$parent !== '' && (bool) self::getFolderHosts($this->getTagName(), $parent, false)
+		);
+
 		TreeState::setFolders($remaining);
 
 		$this->setSuccess(_s('Folder "%1$s" deleted.', $path));
