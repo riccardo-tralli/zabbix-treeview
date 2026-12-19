@@ -1,0 +1,63 @@
+# Zabbix 7.0 LTS stack to check the module's compatibility, next to the 8.0 stack (docker-compose.yml).
+#
+#   docker compose -f docker-compose.70.yml up -d
+#   ZBX_URL=http://localhost:8081/api_jsonrpc.php python3 scripts/seed.py
+#   ZBX_URL=http://localhost:8081/api_jsonrpc.php python3 scripts/enable-module.py
+#   cd tests && ZBX_BASE=http://localhost:8081 ZBX_URL=http://localhost:8081/api_jsonrpc.php \
+#     ZBX_WEB_CONTAINER=zbx70-web ZBX_SERVER_CONTAINER=zbx70-server node e2e.mjs
+name: zbx-treeview-70
+
+services:
+  postgres:
+    image: postgres:16-alpine
+    container_name: zbx70-db
+    restart: unless-stopped
+    environment:
+      POSTGRES_USER: zabbix
+      POSTGRES_PASSWORD: zabbix
+      POSTGRES_DB: zabbix
+    volumes:
+      - pgdata70:/var/lib/postgresql/data
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U zabbix -d zabbix"]
+      interval: 5s
+      timeout: 5s
+      retries: 20
+
+  zabbix-server:
+    image: zabbix/zabbix-server-pgsql:7.0-alpine-latest
+    container_name: zbx70-server
+    restart: unless-stopped
+    depends_on:
+      postgres:
+        condition: service_healthy
+    environment:
+      DB_SERVER_HOST: postgres
+      POSTGRES_USER: zabbix
+      POSTGRES_PASSWORD: zabbix
+      POSTGRES_DB: zabbix
+      ZBX_CACHEUPDATEFREQUENCY: 10
+
+  zabbix-web:
+    image: zabbix/zabbix-web-nginx-pgsql:7.0-alpine-latest
+    container_name: zbx70-web
+    restart: unless-stopped
+    depends_on:
+      postgres:
+        condition: service_healthy
+      zabbix-server:
+        condition: service_started
+    environment:
+      DB_SERVER_HOST: postgres
+      POSTGRES_USER: zabbix
+      POSTGRES_PASSWORD: zabbix
+      POSTGRES_DB: zabbix
+      ZBX_SERVER_HOST: zabbix-server
+      PHP_TZ: Europe/Rome
+    ports:
+      - "8081:8080"
+    volumes:
+      - ./module:/usr/share/zabbix/modules/hoststree:ro
+
+volumes:
+  pgdata70:
