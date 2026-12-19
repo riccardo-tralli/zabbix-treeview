@@ -172,7 +172,8 @@
 
 			row.append(toggle, name, count);
 
-			if (stats.severity >= 0) {
+			// An open folder shows its problems on the hosts and sub-folders below, so the badge would repeat them.
+			if (!is_open && stats.severity >= 0) {
 				row.appendChild(this.#makeBadges(stats.problems));
 			}
 
