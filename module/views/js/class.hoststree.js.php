@@ -15,11 +15,20 @@
 	 * Events dispatched on the container:
 	 *   hoststree:toggle  detail: {expanded: string[]}            the user expanded or collapsed folders (no filter)
 	 *   hoststree:render  detail: {shown, total, filtering}      after every render, host counts
+	 *   hoststree:dragstart / hoststree:dragend                    a host drag started / ended
+	 *   hoststree:move    detail: {hostid, host_name, source, target}  a host was dropped on another folder
+	 *
+	 * Drag & drop: tiles of editable hosts are draggable; any folder other than the one the host was dragged from
+	 * is a drop target (dropping anywhere inside a folder targets the innermost folder). The tree does not change
+	 * the data itself: the page performs the move on the server and refreshes.
 	 */
 	class CHostsTree {
 
 		static EVENT_TOGGLE = 'hoststree:toggle';
 		static EVENT_RENDER = 'hoststree:render';
+		static EVENT_DRAG_START = 'hoststree:dragstart';
+		static EVENT_DRAG_END = 'hoststree:dragend';
+		static EVENT_MOVE = 'hoststree:move';
 
 		static FILTER_DEFAULTS = {search: '', severity: -1, status: -1, maintenance: -1};
 
@@ -73,14 +82,39 @@
 		#total_counts = new Map();
 
 		/**
+		 * Write permissions: every host (Super admin) or the listed host IDs.
+		 */
+		#editable_all = false;
+
+		/** @type {Set<string>} */
+		#editable_hostids = new Set();
+
+		/**
+		 * Hosts with a move request in progress.
+		 *
+		 * @type {Set<string>}
+		 */
+		#moving = new Set();
+
+		/**
+		 * Current drag: {hostid, host_name, source} or null.
+		 */
+		#drag = null;
+
+		/** @type {HTMLElement|null} */
+		#drop_target = null;
+
+		/**
 		 * @param {HTMLElement}   container
 		 * @param {Object}        tree        Root folder node.
 		 * @param {Object}        hosts       Host data indexed by hostid.
 		 * @param {string[]|null} expanded    Expanded folder paths; null = never saved (expand top level).
 		 * @param {Object}        severities  Severity names and styles indexed by severity.
 		 * @param {Object}        filter      Initial filter, see FILTER_DEFAULTS.
+		 * @param {Object}        editable    {all: boolean, hostids: string[]} hosts the user may move.
 		 */
-		constructor(container, {tree, hosts, expanded, severities, filter = {}}) {
+		constructor(container, {tree, hosts, expanded, severities, filter = {},
+				editable = {all: false, hostids: []}}) {
 			this.#container = container;
 			this.#container.classList.add('hoststree');
 			this.#container.setAttribute('role', 'tree');
@@ -92,7 +126,15 @@
 				: tree.folders.map(folder => folder.path)
 			);
 
+			this.#editable_all = editable.all;
+			this.#editable_hostids = new Set(editable.hostids.map(String));
+
 			this.#container.addEventListener('click', e => this.#onClick(e));
+			this.#container.addEventListener('dragstart', e => this.#onDragStart(e));
+			this.#container.addEventListener('dragover', e => this.#onDragOver(e));
+			this.#container.addEventListener('dragleave', e => this.#onDragLeave(e));
+			this.#container.addEventListener('drop', e => this.#onDrop(e));
+			this.#container.addEventListener('dragend', () => this.#endDrag());
 
 			this.#filter = CHostsTree.#normalizeFilter(filter);
 			this.setData({tree, hosts});
@@ -132,6 +174,27 @@
 			this.#filter_collapsed.clear();
 
 			this.#render();
+		}
+
+		isDragging() {
+			return this.#drag !== null;
+		}
+
+		/**
+		 * Show or clear the "move in progress" state of a host tile.
+		 */
+		setMoving(hostid, moving) {
+			if (moving) {
+				this.#moving.add(String(hostid));
+			}
+			else {
+				this.#moving.delete(String(hostid));
+			}
+
+			for (const tile of this.#container.querySelectorAll(`.hoststree-host[data-hostid="${hostid}"]`)) {
+				tile.classList.toggle('is-moving', moving);
+				tile.setAttribute('aria-busy', moving ? 'true' : 'false');
+			}
 		}
 
 		getFilter() {
@@ -454,6 +517,18 @@
 
 			tile.appendChild(link);
 
+			if (this.#isEditable(hostid)) {
+				tile.draggable = true;
+				tile.classList.add('is-draggable');
+				tile.title = <?= json_encode(_('Drag to another folder to move the host')) ?>;
+				link.draggable = false;
+			}
+
+			if (this.#moving.has(String(hostid))) {
+				tile.classList.add('is-moving');
+				tile.setAttribute('aria-busy', 'true');
+			}
+
 			if (host.maintenance_status == HOST_MAINTENANCE_STATUS_ON) {
 				tile.classList.add('is-maintenance');
 				tile.appendChild(this.#makeMaintenanceIcon(host));
@@ -574,6 +649,105 @@
 			this.#folder_stats.set(folder.path, stats);
 
 			return stats;
+		}
+
+		#isEditable(hostid) {
+			return this.#editable_all || this.#editable_hostids.has(String(hostid));
+		}
+
+		#onDragStart(e) {
+			const tile = e.target.closest?.('.hoststree-host.is-draggable');
+			const source = tile?.closest('.hoststree-folder');
+
+			if (!tile || !source || this.#moving.has(tile.dataset.hostid)) {
+				e.preventDefault();
+
+				return;
+			}
+
+			const host = this.#hosts[tile.dataset.hostid];
+
+			this.#drag = {hostid: tile.dataset.hostid, host_name: host.name, source: source.dataset.path};
+
+			e.dataTransfer.effectAllowed = 'move';
+			e.dataTransfer.setData('text/plain', host.name);
+
+			hintBox.deleteAll();
+			tile.classList.add('is-drag-source');
+			source.classList.add('is-drag-origin');
+			this.#container.classList.add('is-dragging');
+
+			this.#container.dispatchEvent(new CustomEvent(CHostsTree.EVENT_DRAG_START));
+		}
+
+		#onDragOver(e) {
+			if (this.#drag === null) {
+				return;
+			}
+
+			const folder = e.target.closest?.('.hoststree-folder');
+
+			if (!folder || folder.dataset.path === this.#drag.source) {
+				e.dataTransfer.dropEffect = 'none';
+				this.#setDropTarget(null);
+
+				return;
+			}
+
+			e.preventDefault();
+			e.dataTransfer.dropEffect = 'move';
+			this.#setDropTarget(folder);
+		}
+
+		#onDragLeave(e) {
+			if (this.#drag !== null && !this.#container.contains(e.relatedTarget)) {
+				this.#setDropTarget(null);
+			}
+		}
+
+		#onDrop(e) {
+			if (this.#drag === null) {
+				return;
+			}
+
+			e.preventDefault();
+
+			const folder = e.target.closest?.('.hoststree-folder');
+			const drag = this.#drag;
+
+			this.#endDrag();
+
+			if (folder && folder.dataset.path !== drag.source) {
+				this.#container.dispatchEvent(new CustomEvent(CHostsTree.EVENT_MOVE, {
+					detail: {...drag, target: folder.dataset.path}
+				}));
+			}
+		}
+
+		#setDropTarget(folder) {
+			if (this.#drop_target === folder) {
+				return;
+			}
+
+			this.#drop_target?.classList.remove('is-drop-target');
+			this.#drop_target = folder;
+			folder?.classList.add('is-drop-target');
+		}
+
+		#endDrag() {
+			if (this.#drag === null) {
+				return;
+			}
+
+			this.#drag = null;
+			this.#setDropTarget(null);
+			this.#container.classList.remove('is-dragging');
+
+			for (const element of this.#container.querySelectorAll('.is-drag-source, .is-drag-origin')) {
+				element.classList.remove('is-drag-source', 'is-drag-origin');
+			}
+
+			this.#container.dispatchEvent(new CustomEvent(CHostsTree.EVENT_DRAG_END));
 		}
 
 		#onClick(e) {

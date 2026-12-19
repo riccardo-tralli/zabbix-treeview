@@ -148,6 +148,7 @@ $filter_bar = (new CDiv())
 		'expanded' => $data['expanded'],
 		'filter' => $data['filter'],
 		'severities' => $data['severities'],
+		'editable' => $data['editable'],
 		'refresh_interval' => $data['refresh_interval'],
 		'csrf_tokens' => $data['csrf_tokens']
 	]).');

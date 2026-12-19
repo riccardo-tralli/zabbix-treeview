@@ -4,7 +4,7 @@
 	"type": "module",
 	"name": "Hosts tree",
 	"namespace": "HostsTree",
-	"version": "0.2.0",
+	"version": "0.3.0",
 	"author": "Riccardo Tralli",
 	"url": "",
 	"description": "Monitoring → Hosts tree: hosts organised in folders built from a host tag (e.g. tree=Milano/LAN/Server).",
@@ -33,6 +33,10 @@
 		},
 		"hoststree.settings.update": {
 			"class": "HostsTreeSettingsUpdate",
+			"layout": "layout.json"
+		},
+		"hoststree.host.move": {
+			"class": "HostsTreeHostMove",
 			"layout": "layout.json"
 		}
 	},

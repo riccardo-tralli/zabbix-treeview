@@ -25,7 +25,7 @@
 		 */
 		#refresh_error_box = null;
 
-		init({tree, hosts, expanded, filter, severities, refresh_interval, csrf_tokens}) {
+		init({tree, hosts, expanded, filter, severities, editable, refresh_interval, csrf_tokens}) {
 			this.#csrf_tokens = csrf_tokens;
 			this.#refresh_interval = refresh_interval * 1000;
 
@@ -34,7 +34,12 @@
 			container.addEventListener(CHostsTree.EVENT_RENDER, e => this.#updateFilterSummary(e.detail));
 			container.addEventListener(CHostsTree.EVENT_TOGGLE, e => this.#scheduleStateSave(e.detail.expanded));
 
-			this.#tree = new CHostsTree(container, {tree, hosts, expanded, severities, filter});
+			// Re-rendering during a drag would remove the dragged element: pause refreshing until the drop.
+			container.addEventListener(CHostsTree.EVENT_DRAG_START, () => this.#stopRefresh());
+			container.addEventListener(CHostsTree.EVENT_DRAG_END, () => this.#scheduleRefresh());
+			container.addEventListener(CHostsTree.EVENT_MOVE, e => this.#moveHost(e.detail));
+
+			this.#tree = new CHostsTree(container, {tree, hosts, expanded, severities, filter, editable});
 
 			this.#initFilter();
 
@@ -63,6 +68,10 @@
 		 * Reload hosts and problems (one host.get + one problem.get on the server) and re-render.
 		 */
 		async refresh() {
+			if (this.#tree.isDragging()) {
+				return;
+			}
+
 			this.#stopRefresh();
 
 			const controller = new AbortController();
@@ -132,6 +141,40 @@
 		#clearRefreshError() {
 			this.#refresh_error_box?.remove();
 			this.#refresh_error_box = null;
+		}
+
+		/**
+		 * Move a host to another folder (hoststree.host.move → host.update of the folder tag), then refresh.
+		 */
+		async #moveHost({hostid, source, target}) {
+			const action = 'hoststree.host.move';
+			const body = new URLSearchParams({
+				[CSRF_TOKEN_NAME]: this.#csrf_tokens[action],
+				hostid,
+				source,
+				target
+			});
+
+			this.#tree.setMoving(hostid, true);
+
+			try {
+				const response = await this.#post(action, body);
+
+				clearMessages();
+				addMessage(makeMessageBox('good', [], response.success.title));
+			}
+			catch (error) {
+				this.#showError({
+					title: error.title || <?= json_encode(_('Cannot move host')) ?>,
+					messages: error.messages || []
+				});
+			}
+			finally {
+				this.#tree.setMoving(hostid, false);
+			}
+
+			// Show the result (or the current state after a conflict) right away.
+			await this.refresh();
 		}
 
 		#initFilter() {

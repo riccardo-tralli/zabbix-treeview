@@ -251,6 +251,36 @@
 	margin: 0 -4px 0 2px;
 }
 
+/* ---- Drag & drop ----------------------------------------------------------------------------------------------- */
+
+.hoststree-host.is-draggable {
+	cursor: grab;
+}
+
+.hoststree-host.is-drag-source {
+	opacity: 0.4;
+}
+
+.hoststree-host.is-moving {
+	opacity: 0.5;
+	cursor: progress;
+	pointer-events: none;
+}
+
+.hoststree.is-dragging .hoststree-folder-name {
+	cursor: copy;
+}
+
+.hoststree-folder.is-drop-target {
+	border-radius: 3px;
+	background-color: rgba(31, 135, 227, 0.08);
+	box-shadow: inset 0 0 0 1px rgba(31, 135, 227, 0.6);
+}
+
+.hoststree-folder.is-drop-target > .hoststree-row .hoststree-folder-name {
+	text-decoration: underline;
+}
+
 /* ---- Problem badges ---------------------------------------------------------------------------------------------
  * Look and colours come from Zabbix's own "problem-icon-link" + "status-*-bg" classes (joined segments,
  * white text, configured severity colours); only the placement is set here. */
