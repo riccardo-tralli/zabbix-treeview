@@ -244,6 +244,282 @@ async function phase1ReadOnly(browser) {
 	await context.close();
 }
 
+// ---------------------------------------------------------------------------------------------------------------------
+
+const PROBLEMS_SH = new URL('../scripts/problems.sh', import.meta.url).pathname;
+
+function problems(...args) {
+	execFileSync(PROBLEMS_SH, args, {stdio: 'pipe'});
+}
+
+/** Wait until the server has (un)registered the problems we expect. */
+async function waitFor(predicate, timeout = 20000, step = 500) {
+	const until = Date.now() + timeout;
+
+	while (Date.now() < until) {
+		if (await predicate()) {
+			return true;
+		}
+
+		await new Promise(resolve => setTimeout(resolve, step));
+	}
+
+	return false;
+}
+
+/**
+ * Expected worst severity and per-severity counts per folder path, computed independently from the module:
+ * problem.get + trigger.get selectHosts (instead of host.get selectTriggers).
+ */
+async function expectedFolderStats(token) {
+	const hosts = await api('host.get', {output: ['hostid', 'status'], selectTags: ['tag', 'value']}, token);
+	const problems_list = await api('problem.get', {output: ['objectid', 'severity'], suppressed: false}, token);
+	const triggers = problems_list.length > 0
+		? await api('trigger.get', {output: ['triggerid'], selectHosts: ['hostid'],
+			triggerids: [...new Set(problems_list.map(p => p.objectid))]}, token)
+		: [];
+	const trigger_hosts = Object.fromEntries(triggers.map(t => [t.triggerid, t.hosts.map(h => h.hostid)]));
+	const host_counts = {};
+
+	for (const problem of problems_list) {
+		for (const hostid of trigger_hosts[problem.objectid] || []) {
+			host_counts[hostid] ??= [0, 0, 0, 0, 0, 0];
+			host_counts[hostid][problem.severity]++;
+		}
+	}
+
+	const folders = {};
+	const add = (path, hostid) => {
+		folders[path] ??= new Set();
+		folders[path].add(hostid);
+	};
+
+	for (const host of hosts) {
+		const paths = host.tags.filter(t => t.tag === 'tree')
+			.map(t => t.value.split('/').map(x => x.trim()).filter(Boolean).join('/')).filter(Boolean);
+
+		if (paths.length == 0) {
+			add('/', host.hostid);
+		}
+
+		for (const path of paths) {
+			const parts = path.split('/');
+
+			for (let i = 1; i <= parts.length; i++) {
+				add(parts.slice(0, i).join('/'), host.hostid);
+			}
+		}
+	}
+
+	const status = Object.fromEntries(hosts.map(h => [h.hostid, h.status]));
+	const result = {};
+
+	for (const [path, hostids] of Object.entries(folders)) {
+		const counts = [0, 0, 0, 0, 0, 0];
+
+		for (const hostid of hostids) {
+			if (status[hostid] == 0 && host_counts[hostid]) {
+				host_counts[hostid].forEach((count, severity) => counts[severity] += count);
+			}
+		}
+
+		result[path] = {counts, severity: counts.findLastIndex(count => count > 0)};
+	}
+
+	return {folders: result, host_counts};
+}
+
+async function treeFolderStats(page) {
+	return page.evaluate(() => Object.fromEntries([...document.querySelectorAll('.hoststree-folder')].map(el => {
+		const counts = [0, 0, 0, 0, 0, 0];
+
+		el.querySelectorAll(':scope > .hoststree-row .hoststree-badge').forEach(badge => {
+			counts[badge.dataset.severity] = Number(badge.textContent);
+		});
+
+		return [el.dataset.path, {counts, severity: Number(el.dataset.severity)}];
+	})));
+}
+
+async function setModuleConfig(token, config) {
+	const [module] = await api('module.get', {output: ['moduleid'], filter: {id: 'hoststree'}}, token);
+	await api('module.update', {moduleid: module.moduleid, config}, token);
+}
+
+async function phase2(browser) {
+	console.log('\nPhase 2 – colours, badges, refresh (Admin)');
+
+	const token = await apiLogin(USERS.admin);
+
+	problems('clear');
+	problems('demo');
+	await waitFor(async () => (await api('problem.get', {countOutput: true}, token)) >= 11);
+
+	const {context, page, errors} = await newSession(browser, USERS.admin);
+	await openTree(page);
+	await page.click('.js-hoststree-expand-all');
+
+	const expected = await expectedFolderStats(token);
+	const actual = await treeFolderStats(page);
+	const mismatches = Object.keys(expected.folders).filter(path =>
+		JSON.stringify(expected.folders[path]) !== JSON.stringify(actual[path]));
+	check('every folder: worst severity and badge counts match problem.get + trigger.get',
+		mismatches.length == 0 && Object.keys(actual).length == Object.keys(expected.folders).length,
+		mismatches.map(p => `${p}: expected ${JSON.stringify(expected.folders[p])}, got ${JSON.stringify(actual[p])}`)
+			.join('\n       '));
+
+	check('folder inherits the worst child severity (Milano = Disaster)', actual['Milano']?.severity === 5);
+	check('folder without problems has no colour (Napoli)', actual['Napoli']?.severity === -1);
+
+	const tile = name => page.locator('.hoststree-host', {has: page.locator('.hoststree-host-name', {hasText: name})})
+		.first();
+	check('host tile coloured with its worst severity (mi-srv-02 = Average)',
+		await tile('mi-srv-02').evaluate(el => el.dataset.severity === '3' && el.classList.contains('average-bg')));
+	check('host badges list each severity (mi-srv-02: Average 1, Warning 1)',
+		JSON.stringify(await tile('mi-srv-02').locator('.hoststree-badge').allInnerTexts()) === '["1","1"]');
+	check('host badges link to Monitoring → Problems for the host',
+		(await tile('mi-srv-02').locator('a.hoststree-badges').getAttribute('href')).includes('action=problem.view'));
+	check('disabled host is grey and uncoloured (mi-prn-02)',
+		await tile('mi-prn-02').evaluate(el => el.classList.contains('is-disabled')
+			&& !el.classList.contains('hoststree-has-problems')));
+	check('host in maintenance shows the wrench icon (rm-srv-03)',
+		await tile('rm-srv-03').locator('.hoststree-maintenance').count() === 1);
+	check('suppressed problem of the host in maintenance is not counted by default',
+		await tile('rm-srv-03').evaluate(el => el.dataset.severity === '-1'));
+
+	await tile('mi-srv-02').locator('.hoststree-badges').hover();
+	const hint = await page.locator('.hintbox-wrap, .overlay-dialogue.wordbreak').last().innerText().catch(() => '');
+	check('badge hint shows severity names', hint.includes('Average: 1') && hint.includes('Warning: 1'), hint);
+	check('hovered tile keeps its severity colour', await tile('mi-srv-02').evaluate(el =>
+		getComputedStyle(el).backgroundColor === getComputedStyle(document.querySelector('.hoststree-folder-name.average-bg')
+			?? el).backgroundColor));
+
+	await shot(page, 'severities');
+
+	// Manual refresh picks up a new problem without reloading the page.
+	problems('raise', 'na-srv-01', 'disaster');
+	await waitFor(async () => (await api('problem.get', {countOutput: true, hostids: await hostid(token, 'na-srv-01')},
+		token)) > 0);
+	const requests = [];
+	page.on('request', request => request.url().includes('hoststree.view.refresh') && requests.push(request));
+	await page.evaluate(() => view.refresh());
+	await page.waitForFunction(() =>
+		document.querySelector('.hoststree-folder[data-path="Napoli"]')?.dataset.severity === '5');
+	check('AJAX refresh updates colours without reloading (Napoli → Disaster)', true);
+	check('refresh uses a single GET request to hoststree.view.refresh',
+		requests.length === 1 && requests[0].method() === 'GET');
+	check('expanded folders are kept after a refresh',
+		await page.locator('.hoststree-folder:not(.is-open)').count() === 0);
+
+	// Refresh errors are reported and cleared.
+	await page.route('**/zabbix.php?action=hoststree.view.refresh*', route => route.fulfill({status: 500, body: 'oops'}));
+	await page.evaluate(() => view.refresh());
+	await page.waitForSelector('.msg-bad');
+	const error_text = await page.locator('.msg-bad').innerText();
+	check('failed refresh shows a clear error and marks the timestamp stale',
+		error_text.includes('Unexpected server error') && error_text.includes('HTTP 500')
+			&& await page.locator('#hoststree-updated.is-stale').count() === 1, error_text);
+	await page.unroute('**/zabbix.php?action=hoststree.view.refresh*');
+
+	// The browser logs the injected HTTP 500 on the console; that one is expected.
+	const injected = errors.findIndex(error => error.includes('status of 500'));
+	if (injected != -1) {
+		errors.splice(injected, 1);
+	}
+	await page.evaluate(() => view.refresh());
+	await page.waitForFunction(() => document.querySelector('#hoststree-updated:not(.is-stale)') !== null);
+	check('next successful refresh removes the error', await page.locator('.msg-bad').count() === 0);
+
+	// Settings dialog (Super admin).
+	await page.click('.js-hoststree-settings');
+	const dialog = page.locator('.overlay-dialogue.modal');
+	await page.waitForSelector('#hoststree-tag');
+	check('settings dialog opens', (await dialog.innerText()).includes('Hosts tree settings'));
+	await shot(page, 'settings');
+
+	await page.fill('#hoststree-tag', '   ');
+	await dialog.locator('.js-submit').click();
+	await dialog.locator('.msg-bad').waitFor();
+	check('settings validation: empty tag is rejected with a clear message',
+		(await dialog.locator('.msg-bad').innerText()).includes('Tag name'));
+
+	await page.fill('#hoststree-tag', 'tree');
+	await page.locator('#label-hoststree-refresh').click();
+	await page.locator('z-select#hoststree-refresh li[value="10"]').click();
+	await page.check('#hoststree-show-suppressed');
+	await Promise.all([page.waitForEvent('load'), dialog.locator('.js-submit').click()]);
+	await page.waitForSelector('#hoststree .hoststree-root');
+
+	const toolbar = await page.locator('.hoststree-toolbar').innerText();
+	check('settings saved: refresh 10 s and suppressed problems shown in the toolbar',
+		toolbar.includes('10 seconds') && toolbar.includes('suppressed problems included'), toolbar);
+	check('success message after saving settings', (await page.locator('.msg-good').innerText()).includes('Settings updated'));
+	check('suppressed problems counted when enabled (rm-srv-03 = High)',
+		await tile('rm-srv-03').evaluate(el => el.dataset.severity === '4'));
+
+	// Automatic refresh with the configured interval.
+	problems('resolve', 'na-srv-01', 'disaster');
+	const auto = await waitFor(() => page.evaluate(() =>
+		document.querySelector('.hoststree-folder[data-path="Napoli"]')?.dataset.severity === '-1'), 25000);
+	check('periodic refresh (10 s) clears the resolved problem by itself', auto);
+
+	// Hidden tab: no polling.
+	const hidden_requests = [];
+	const on_request = request => request.url().includes('hoststree.view.refresh') && hidden_requests.push(1);
+	page.on('request', on_request);
+	await page.evaluate(() => {
+		Object.defineProperty(document, 'visibilityState', {configurable: true, get: () => 'hidden'});
+		document.dispatchEvent(new Event('visibilitychange'));
+	});
+	await page.waitForTimeout(12000);
+	check('no refresh requests while the tab is hidden', hidden_requests.length === 0, `${hidden_requests.length} requests`);
+	await page.evaluate(() => {
+		Object.defineProperty(document, 'visibilityState', {configurable: true, get: () => 'visible'});
+		document.dispatchEvent(new Event('visibilitychange'));
+	});
+	await page.waitForTimeout(1000);
+	check('refresh resumes immediately when the tab becomes visible', hidden_requests.length === 1,
+		`${hidden_requests.length} requests`);
+	page.off('request', on_request);
+
+	await setModuleConfig(token, {});
+
+	check('no JavaScript errors', errors.length === 0, errors.join('\n       '));
+	await context.close();
+}
+
+async function hostid(token, name) {
+	return (await api('host.get', {output: ['hostid'], filter: {host: name}}, token))[0].hostid;
+}
+
+async function phase2ReadOnly(browser) {
+	console.log('\nPhase 2 – read-only user (viewer)');
+
+	const {context, page, errors} = await newSession(browser, USERS.viewer);
+	await openTree(page);
+	await page.click('.js-hoststree-expand-all');
+
+	const token = await apiLogin(USERS.viewer);
+	const expected = await expectedFolderStats(token);
+	const actual = await treeFolderStats(page);
+	const mismatches = Object.keys(expected.folders).filter(path =>
+		JSON.stringify(expected.folders[path]) !== JSON.stringify(actual[path]));
+	check('viewer: colours and badges match what the viewer may see', mismatches.length == 0, mismatches.join(', '));
+
+	check('viewer has no settings button', await page.locator('.js-hoststree-settings').count() === 0);
+
+	const edit = await page.evaluate(async () =>
+		(await fetch('zabbix.php?action=hoststree.settings.edit')).json());
+	check('viewer cannot open the settings dialog', edit.error?.title === 'Access denied', JSON.stringify(edit));
+
+	const refresh = await page.evaluate(async () =>
+		(await fetch('zabbix.php?action=hoststree.view.refresh')).json());
+	check('viewer can use the refresh endpoint', 'tree' in refresh && !('error' in refresh));
+
+	check('no JavaScript errors', errors.length === 0, errors.join('\n       '));
+	await context.close();
+}
+
 function phpLog() {
 	console.log('\nPHP / web server log');
 
@@ -269,6 +545,8 @@ const browser = await chromium.launch();
 try {
 	await phase1(browser);
 	await phase1ReadOnly(browser);
+	await phase2(browser);
+	await phase2ReadOnly(browser);
 }
 finally {
 	await browser.close();
