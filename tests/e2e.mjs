@@ -311,15 +311,17 @@ async function waitFor(predicate, timeout = 20000, step = 500) {
 }
 
 /**
- * Expected worst severity and per-severity counts per folder path, computed independently from the module:
- * problem.get + trigger.get selectHosts (instead of host.get selectTriggers).
+ * Expected worst severity and per-severity counts per folder path, computed independently from the module, the way
+ * Monitoring → Hosts counts problems (CControllerHost): monitored triggers of the hosts that do not depend on a
+ * trigger in problem state, then their problems without symptoms (the module goes the other way round).
  */
 async function expectedFolderStats(token) {
 	const hosts = await api('host.get', {output: ['hostid', 'status'], selectTags: ['tag', 'value']}, token);
-	const problems_list = await api('problem.get', {output: ['objectid', 'severity'], suppressed: false}, token);
-	const triggers = problems_list.length > 0
-		? await api('trigger.get', {output: ['triggerid'], selectHosts: ['hostid'],
-			triggerids: [...new Set(problems_list.map(p => p.objectid))]}, token)
+	const triggers = await api('trigger.get', {output: ['triggerid'], selectHosts: ['hostid'],
+		hostids: hosts.map(h => h.hostid), monitored: true, skipDependent: true}, token);
+	const problems_list = triggers.length > 0
+		? await api('problem.get', {output: ['objectid', 'severity'], objectids: triggers.map(t => t.triggerid),
+			suppressed: false, symptom: false}, token)
 		: [];
 	const trigger_hosts = Object.fromEntries(triggers.map(t => [t.triggerid, t.hosts.map(h => h.hostid)]));
 	const host_counts = {};
@@ -597,6 +599,153 @@ async function phase2(browser) {
 
 	check('no JavaScript errors', errors.length === 0, errors.join('\n       '));
 	await context.close();
+}
+
+const SERVER_CONTAINER = process.env.ZBX_SERVER_CONTAINER || 'zbx-server';
+
+function send(host, key, value) {
+	try {
+		execFileSync('docker', ['exec', SERVER_CONTAINER, 'zabbix_sender', '-z', '127.0.0.1', '-s', host, '-k', key,
+			'-o', String(value)], {stdio: 'pipe'});
+	}
+	catch (e) {
+		throw new Error(`zabbix_sender ${host} ${key}=${value}: ${e.stdout}`);
+	}
+}
+
+/** Badge counts of a host tile: [count_sev0, ..., count_sev5]. */
+async function tileCounts(page, name) {
+	return page.locator('.hoststree-host', {has: page.locator('.hoststree-host-name', {hasText: new RegExp(`^${name}$`)})})
+		.first().evaluate(el => {
+			const counts = [0, 0, 0, 0, 0, 0];
+			el.querySelectorAll('.hoststree-badge').forEach(badge => counts[badge.dataset.severity] = Number(badge.textContent));
+			return counts;
+		});
+}
+
+/**
+ * Problems are counted like Monitoring → Hosts: problems of dependent triggers whose dependency is in problem state,
+ * symptom problems and problems of triggers with a disabled item are left out.
+ */
+async function problemCounting(browser) {
+	console.log('\nProblem counting – same rules as Monitoring → Hosts (Admin)');
+
+	const token = await apiLogin(USERS.admin);
+	const DEP = 'na-srv-02', SYMPTOM = 'to-srv-02', DISABLED = 'rm-srv-01';
+	const ids = Object.fromEntries((await api('host.get', {output: ['hostid', 'host'],
+		filter: {host: [DEP, SYMPTOM, DISABLED]}}, token)).map(h => [h.host, h.hostid]));
+	const problem_count = async (hostid, extra = {}) =>
+		api('problem.get', {countOutput: true, hostids: hostid, ...extra}, token);
+
+	const test_hostids = Object.values(ids);
+	// Only these hosts are reset: later phases use the demo problems raised in phase 2 (none on these hosts).
+	const resolve_test_problems = () => [DEP, SYMPTOM, DISABLED].forEach(host => problems('resolve', host, 'all'));
+
+	resolve_test_problems();
+	await waitFor(async () => (await problem_count(test_hostids)) == 0);
+
+	// Dependency: the "down" trigger depends on the "up" trigger, both in problem state. The server does not raise a
+	// dependent trigger while its dependency is in problem state, so "down" goes first.
+	const itemids = (await api('item.create', ['up', 'down'].map(name => ({
+		hostid: ids[DEP], name: `Treeview dependency ${name}`, key_: `treeview.dep[${name}]`, type: 2, value_type: 3,
+		history: '1d', trends: '0'
+	})), token)).itemids;
+	const [up_triggerid, down_triggerid] = (await api('trigger.create', ['up', 'down'].map((name, i) => ({
+		description: `Dependency ${name} on {HOST.NAME}`, expression: `last(/${DEP}/treeview.dep[${name}])>0`,
+		priority: i == 0 ? 4 : 2, manual_close: 1
+	})), token)).triggerids;
+	await api('trigger.update', {triggerid: down_triggerid, dependencies: [{triggerid: up_triggerid}]}, token);
+	execFileSync('docker', ['exec', SERVER_CONTAINER, 'zabbix_server', '-R', 'config_cache_reload'], {stdio: 'pipe'});
+	const accepted = await waitFor(async () => {
+		try {
+			send(DEP, 'treeview.dep[down]', 1);
+			return true;
+		}
+		catch (e) {
+			return false;
+		}
+	}, 30000, 2000);
+	await waitFor(async () => (await problem_count(ids[DEP])) == 1, 30000);
+	send(DEP, 'treeview.dep[up]', 1);
+	await waitFor(async () => (await problem_count(ids[DEP])) == 2);
+
+	// Symptom: the Warning problem is ranked as a symptom of the High problem.
+	problems('raise', SYMPTOM, 'high');
+	problems('raise', SYMPTOM, 'warning');
+	await waitFor(async () => (await problem_count(ids[SYMPTOM])) == 2);
+	const symptom_events = await api('problem.get', {output: ['eventid', 'severity'], hostids: ids[SYMPTOM]}, token);
+	const cause = symptom_events.find(p => p.severity == 4), symptom = symptom_events.find(p => p.severity == 2);
+	await api('event.acknowledge', {eventids: [symptom.eventid], action: 0x100, cause_eventid: cause.eventid}, token);
+	await waitFor(async () => (await problem_count(ids[SYMPTOM], {symptom: true})) == 1);
+
+	// Disabled item: the problem stays open, but its trigger is no longer monitored.
+	problems('raise', DISABLED, 'average');
+	await waitFor(async () => (await problem_count(ids[DISABLED])) == 1);
+	const [disabled_item] = await api('item.get', {output: ['itemid'], hostids: ids[DISABLED],
+		filter: {key_: 'treeview.problem[3]'}}, token);
+	await api('item.update', {itemid: disabled_item.itemid, status: 1}, token);
+
+	const registered = [await problem_count(ids[DEP]), await problem_count(ids[SYMPTOM]),
+		await problem_count(ids[SYMPTOM], {symptom: true}), await problem_count(ids[DISABLED])];
+	check('test problems registered (2 dependency, 1 cause + 1 symptom, 1 on a disabled item)',
+		accepted && JSON.stringify(registered) === '["2","2","1","1"]', `accepted ${accepted}, ${JSON.stringify(registered)}`);
+
+	const {context, page, errors} = await newSession(browser, USERS.admin);
+
+	try {
+		await openTree(page);
+		await page.click('.js-hoststree-expand-all');
+
+		check('problem of a dependent trigger is not counted (only the High "up" problem)',
+			JSON.stringify(await tileCounts(page, DEP)) === '[0,0,0,0,1,0]', JSON.stringify(await tileCounts(page, DEP)));
+		check('symptom problem is not counted (only the High cause)',
+			JSON.stringify(await tileCounts(page, SYMPTOM)) === '[0,0,0,0,1,0]',
+			JSON.stringify(await tileCounts(page, SYMPTOM)));
+		check('problem of a trigger with a disabled item is not counted',
+			JSON.stringify(await tileCounts(page, DISABLED)) === '[0,0,0,0,0,0]',
+			JSON.stringify(await tileCounts(page, DISABLED)));
+
+		const expected = await expectedFolderStats(token);
+		const actual = await closedFolderStats(page);
+		const mismatches = Object.keys(expected.folders).filter(path =>
+			JSON.stringify(expected.folders[path]) !== JSON.stringify(actual[path]));
+		check('every closed folder matches the Monitoring → Hosts counting', mismatches.length == 0,
+			mismatches.map(p => `${p}: expected ${JSON.stringify(expected.folders[p])}, got ${JSON.stringify(actual[p])}`)
+				.join('\n       '));
+
+		// Monitoring → Hosts itself, for the three hosts.
+		await page.goto(`${BASE}/zabbix.php?action=host.view&filter_rst=1`);
+		// 8.0: div.datatable-row, 7.0: table.list-table rows.
+		const ROWS = '.datatable-body .datatable-row, table.list-table tbody tr';
+		await page.waitForSelector(ROWS);
+		const list_problems = await page.evaluate(([rows, names]) => Object.fromEntries(names.map(name => {
+			const row = [...document.querySelectorAll(rows)]
+				.find(row => [...row.querySelectorAll('a')].some(a => a.textContent.trim() === name));
+			return [name, row ? [...row.querySelectorAll('.problem-icon-list-item')]
+				.reduce((sum, item) => sum + Number(item.textContent), 0) : null];
+		})), [ROWS, [DEP, SYMPTOM, DISABLED]]);
+		check('Monitoring → Hosts shows the same problem badges for those hosts',
+			list_problems[DEP] === 1 && list_problems[SYMPTOM] === 1 && list_problems[DISABLED] === 0,
+			JSON.stringify(list_problems));
+
+		check('no JavaScript errors', errors.length === 0, errors.join('\n       '));
+	}
+	finally {
+		await context.close();
+		// Resolve the dependency problems before deleting their triggers: problems of deleted triggers stay open until
+		// the housekeeper removes them.
+		send(DEP, 'treeview.dep[down]', 0);
+		send(DEP, 'treeview.dep[up]', 0);
+		await waitFor(async () => (await problem_count(ids[DEP])) == 0);
+		await api('item.delete', itemids, token);
+		await api('item.update', {itemid: disabled_item.itemid, status: 0}, token);
+		// The re-enabled item accepts values once the server configuration cache has it again.
+		execFileSync('docker', ['exec', SERVER_CONTAINER, 'zabbix_server', '-R', 'config_cache_reload'], {stdio: 'pipe'});
+		await waitFor(async () => {
+			resolve_test_problems();
+			return (await problem_count(test_hostids)) == 0;
+		}, 30000, 2000);
+	}
 }
 
 async function hostid(token, name) {
@@ -1465,6 +1614,7 @@ try {
 	await phase1ReadOnly(browser);
 	await phase2(browser);
 	await phase2ReadOnly(browser);
+	await problemCounting(browser);
 	await filters(browser);
 	await filtersReadOnly(browser);
 	await phase3(browser);
