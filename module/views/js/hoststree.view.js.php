@@ -8,10 +8,18 @@
 <script>
 	const view = new class {
 
+		static FILTER_SELECTS = {
+			severity: 'hoststree-filter-severity',
+			status: 'hoststree-filter-status',
+			maintenance: 'hoststree-filter-maintenance',
+			acknowledgement: 'hoststree-filter-acknowledgement'
+		};
+
 		/** @type {CHostsTree} */
 		#tree = null;
 
 		#csrf_tokens = {};
+		#tag = 'tree';
 		#save_timeout = null;
 		#filter_timeout = null;
 		#filter_save_timeout = null;
@@ -25,21 +33,32 @@
 		 */
 		#refresh_error_box = null;
 
-		init({tree, hosts, expanded, filter, severities, editable, show_suppressed, refresh_interval, csrf_tokens}) {
+		init({tree, hosts, expanded, filter, severities, editable, show_suppressed, tag, refresh_interval,
+				csrf_tokens}) {
 			this.#csrf_tokens = csrf_tokens;
+			this.#tag = tag;
 			this.#refresh_interval = refresh_interval * 1000;
 
 			const container = document.getElementById('hoststree');
 
 			container.addEventListener(CHostsTree.EVENT_RENDER, e => this.#updateFilterSummary(e.detail));
 			container.addEventListener(CHostsTree.EVENT_TOGGLE, e => this.#scheduleStateSave(e.detail.expanded));
+			container.addEventListener(CHostsTree.EVENT_SELECT, e => this.#updateSelection(e.detail.count));
 
 			// Re-rendering during a drag would remove the dragged element: pause refreshing until the drop.
 			container.addEventListener(CHostsTree.EVENT_DRAG_START, () => this.#stopRefresh());
 			container.addEventListener(CHostsTree.EVENT_DRAG_END, () => this.#scheduleRefresh());
-			container.addEventListener(CHostsTree.EVENT_MOVE, e => this.#moveHost(e.detail));
+			container.addEventListener(CHostsTree.EVENT_MOVE,
+				e => this.#moveHosts(e.detail.hosts, e.detail.target).catch(error => this.#showError(error))
+			);
+			container.addEventListener(CHostsTree.EVENT_FOLDER_MOVE,
+				e => this.#moveFolder(e.detail.source, e.detail.target).catch(error => this.#showError(error))
+			);
+			container.addEventListener(CHostsTree.EVENT_FOLDER_ACTION, e => this.#onFolderAction(e.detail));
 
-			this.#tree = new CHostsTree(container, {tree, hosts, expanded, severities, filter, editable, show_suppressed});
+			this.#tree = new CHostsTree(container, {tree, hosts, expanded, severities, filter, editable, show_suppressed,
+				tag
+			});
 
 			this.#initFilter();
 
@@ -49,6 +68,12 @@
 				.addEventListener('click', () => this.#tree.collapseAll());
 			document.querySelector('.js-hoststree-settings')
 				?.addEventListener('click', e => this.#openSettings(e.currentTarget));
+			document.querySelector('.js-hoststree-new-folder')
+				?.addEventListener('click', () => this.#openCreateDialog(''));
+			document.querySelector('.js-hoststree-selection-move')
+				.addEventListener('click', () => this.#openMoveHostsDialog());
+			document.querySelector('.js-hoststree-selection-clear')
+				.addEventListener('click', () => this.#tree.clearSelection());
 
 			// Do not poll in background tabs; refresh as soon as the tab becomes visible again.
 			document.addEventListener('visibilitychange', () => {
@@ -143,39 +168,489 @@
 			this.#refresh_error_box = null;
 		}
 
+		// Changes: each one POSTs to the server, shows the result on the page and refreshes the tree.
+		// They reject with {title, messages} on error, so that a dialog can show the error and stay open.
+
 		/**
-		 * Move a host to another folder (hoststree.host.move → host.update of the folder tag), then refresh.
+		 * Move hosts to another folder (hoststree.host.move → host.update of the folder tag).
+		 *
+		 * @param {{hostid: string, source: string}[]} hosts
+		 * @param {string}                             target
 		 */
-		async #moveHost({hostid, source, target}) {
+		async #moveHosts(hosts, target) {
+			if (hosts.length == 0) {
+				return;
+			}
+
 			const action = 'hoststree.host.move';
-			const body = new URLSearchParams({
-				[CSRF_TOKEN_NAME]: this.#csrf_tokens[action],
-				hostid,
-				source,
-				target
+			const body = new URLSearchParams({[CSRF_TOKEN_NAME]: this.#csrf_tokens[action], target});
+			const hostids = [...new Set(hosts.map(host => host.hostid))];
+
+			hosts.forEach(({hostid, source}, i) => {
+				body.append(`hosts[${i}][hostid]`, hostid);
+				body.append(`hosts[${i}][source]`, source);
 			});
 
-			this.#tree.setMoving(hostid, true);
+			this.#tree.setMoving(hostids, true);
 
 			try {
 				const response = await this.#post(action, body);
 
-				clearMessages();
-				addMessage(makeMessageBox('good', [], response.success.title));
+				this.#tree.clearSelection();
+				this.#tree.reveal(target);
+				this.#showSuccess(response.success);
 			}
 			catch (error) {
-				this.#showError({
-					title: error.title || <?= json_encode(_('Cannot move host')) ?>,
+				// A conflict means the tree is outdated: refresh it so that the user sees the current state.
+				await this.refresh();
+
+				throw {
+					title: error.title || <?= json_encode(_('Cannot move hosts')) ?>,
 					messages: error.messages || []
-				});
+				};
 			}
 			finally {
-				this.#tree.setMoving(hostid, false);
+				this.#tree.setMoving(hostids, false);
 			}
 
-			// Show the result (or the current state after a conflict) right away.
 			await this.refresh();
 		}
+
+		/**
+		 * Rename a folder or move it into another one (hoststree.folder.move).
+		 */
+		async #moveFolder(source, target) {
+			const action = 'hoststree.folder.move';
+			const body = new URLSearchParams({[CSRF_TOKEN_NAME]: this.#csrf_tokens[action], source, target});
+
+			try {
+				const response = await this.#post(action, body);
+
+				this.#tree.moveExpanded(source, target);
+				this.#showSuccess(response.success);
+			}
+			catch (error) {
+				await this.refresh();
+
+				throw error;
+			}
+
+			await this.refresh();
+			this.#tree.reveal(target);
+			this.#tree.focusFolder(target);
+		}
+
+		async #createFolder(path) {
+			const action = 'hoststree.folder.create';
+			const response = await this.#post(action,
+				new URLSearchParams({[CSRF_TOKEN_NAME]: this.#csrf_tokens[action], path})
+			);
+
+			this.#showSuccess(response.success);
+			await this.refresh();
+			this.#tree.reveal(path);
+			this.#tree.focusFolder(path);
+		}
+
+		async #deleteFolder(path) {
+			const action = 'hoststree.folder.delete';
+			const response = await this.#post(action,
+				new URLSearchParams({[CSRF_TOKEN_NAME]: this.#csrf_tokens[action], path})
+			);
+
+			this.#showSuccess(response.success);
+			await this.refresh();
+		}
+
+		#onFolderAction({action, path}) {
+			switch (action) {
+				case 'create':
+					this.#openCreateDialog(path);
+					break;
+
+				case 'rename':
+					this.#openRenameDialog(path);
+					break;
+
+				case 'move':
+					this.#openMoveFolderDialog(path);
+					break;
+
+				case 'delete':
+					if (confirm(sprintf(<?= json_encode(_('Delete empty folder "%1$s"?')) ?>, path))) {
+						this.#deleteFolder(path).catch(error => this.#showError(error));
+					}
+					break;
+			}
+		}
+
+		// Selection bar.
+
+		#updateSelection(count) {
+			const bar = document.getElementById('hoststree-selection');
+
+			bar.hidden = count == 0;
+			bar.querySelector('.hoststree-selection-count').textContent = count == 1
+				? <?= json_encode(_('1 host selected')) ?>
+				: sprintf(<?= json_encode(_('%1$s hosts selected')) ?>, count);
+		}
+
+		// Dialogs.
+
+		/**
+		 * Dialog with a form; submit() resolves to close it, or rejects with {title, messages} shown in the dialog.
+		 *
+		 * @param {string}      title
+		 * @param {HTMLElement} form
+		 * @param {string}      submit_label
+		 * @param {Function}    submit        async (overlay) => void
+		 */
+		#openDialog(title, form, submit_label, submit) {
+			const trigger_element = document.activeElement;
+
+			const overlay = overlayDialogue({
+				title,
+				class: 'modal-popup modal-popup-small hoststree-dialog',
+				content: form,
+				buttons: [
+					{
+						title: submit_label,
+						class: '',
+						keepOpen: true,
+						isSubmit: true,
+						action: () => {
+							overlay.$dialogue[0].querySelectorAll('.msg-bad').forEach(box => box.remove());
+							overlay.setLoading();
+
+							submit(overlay)
+								.then(() => overlayDialogueDestroy(overlay.dialogueid))
+								.catch(({title: error_title, messages = []}) => {
+									overlay.unsetLoading();
+									form.before(makeMessageBox('bad', messages, error_title)[0]);
+								});
+						}
+					},
+					{
+						title: <?= json_encode(_('Cancel')) ?>,
+						class: ZBX_STYLE_BTN_ALT,
+						cancel: true,
+						action: () => {}
+					}
+				]
+			}, {trigger_element});
+
+			form.addEventListener('submit', e => e.preventDefault());
+			form.querySelector('input[type="text"]')?.focus();
+			form.querySelector('input[type="text"]')?.select();
+
+			return overlay;
+		}
+
+		/**
+		 * Form grid row: label + field.
+		 */
+		static #formRow(label_text, field, field_id = null) {
+			const label = document.createElement('label');
+			label.textContent = label_text;
+
+			if (field_id !== null) {
+				label.htmlFor = field_id;
+			}
+
+			const div = document.createElement('div');
+			div.classList.add('form-field');
+			div.append(...[field].flat());
+
+			return [label, div];
+		}
+
+		static #textBox(id, value = '', list = null) {
+			const input = document.createElement('input');
+			input.type = 'text';
+			input.id = id;
+			input.value = value;
+			input.maxLength = 255;
+			input.autocomplete = 'off';
+			input.style.width = '100%';
+
+			if (list !== null) {
+				const datalist = document.createElement('datalist');
+				datalist.id = `${id}-list`;
+
+				for (const path of list) {
+					const option = document.createElement('option');
+					option.value = path;
+					datalist.appendChild(option);
+				}
+
+				input.setAttribute('list', datalist.id);
+
+				return [input, datalist];
+			}
+
+			return [input];
+		}
+
+		static #form(...rows) {
+			const form = document.createElement('form');
+			const grid = document.createElement('div');
+			grid.classList.add(ZBX_STYLE_FORM_GRID);
+			grid.append(...rows.flat());
+			form.appendChild(grid);
+
+			return form;
+		}
+
+		static #hint(text) {
+			const span = document.createElement('span');
+			span.classList.add(ZBX_STYLE_GREY, 'hoststree-dialog-hint');
+			span.textContent = text;
+
+			return span;
+		}
+
+		/**
+		 * Folder name typed by the user, or throws {title, messages}.
+		 */
+		static #validateName(name, title) {
+			name = name.trim();
+
+			if (name === '') {
+				throw {title, messages: [<?= json_encode(_('Enter a folder name.')) ?>]};
+			}
+
+			if (name.includes(CHostsTree.SEPARATOR)) {
+				throw {title, messages: [sprintf(<?= json_encode(_('The folder name cannot contain "%1$s".')) ?>,
+					CHostsTree.SEPARATOR
+				)]};
+			}
+
+			return name;
+		}
+
+		/**
+		 * Normalized path typed by the user ("" = top level), or throws {title, messages}.
+		 */
+		static #normalizePath(value) {
+			return value.split(CHostsTree.SEPARATOR).map(segment => segment.trim()).filter(segment => segment !== '')
+				.join(CHostsTree.SEPARATOR);
+		}
+
+		static #checkLength(path, title) {
+			if (path.length > 255) {
+				throw {title, messages: [<?= json_encode(_('The folder path is too long (at most 255 characters).')) ?>]};
+			}
+		}
+
+		static #join(parent, name) {
+			return parent === '' ? name : parent + CHostsTree.SEPARATOR + name;
+		}
+
+		#openCreateDialog(parent) {
+			const title = parent === ''
+				? <?= json_encode(_('New folder')) ?>
+				: sprintf(<?= json_encode(_('New subfolder of "%1$s"')) ?>, parent);
+			const [input] = view.constructor.#textBox('hoststree-folder-name');
+			const form = view.constructor.#form(
+				view.constructor.#formRow(<?= json_encode(_('Name')) ?>, [input,
+					view.constructor.#hint(<?= json_encode(_('The folder stays visible only to you until hosts are moved into it.')) ?>)
+				], input.id)
+			);
+
+			this.#openDialog(title, form, <?= json_encode(_('Create')) ?>, async () => {
+				const error_title = <?= json_encode(_('Cannot create folder')) ?>;
+				const path = view.constructor.#join(parent, view.constructor.#validateName(input.value, error_title));
+
+				view.constructor.#checkLength(path, error_title);
+
+				if (this.#tree.hasFolder(path)) {
+					throw {title: error_title, messages: [sprintf(<?= json_encode(_('Folder "%1$s" already exists.')) ?>, path)]};
+				}
+
+				await this.#createFolder(path);
+			});
+		}
+
+		#openRenameDialog(path) {
+			const segments = path.split(CHostsTree.SEPARATOR);
+			const old_name = segments.pop();
+			const parent = segments.join(CHostsTree.SEPARATOR);
+			const count = this.#tree.getFolderHostCount(path);
+			const [input] = view.constructor.#textBox('hoststree-folder-name', old_name);
+			const form = view.constructor.#form(
+				view.constructor.#formRow(<?= json_encode(_('Name')) ?>, [input,
+					view.constructor.#hint(count > 0
+						? sprintf(<?= json_encode(_('The tag of %1$s hosts will be updated.')) ?>, count)
+						: <?= json_encode(_('The folder has no hosts.')) ?>
+					)
+				], input.id)
+			);
+
+			this.#openDialog(sprintf(<?= json_encode(_('Rename folder "%1$s"')) ?>, path), form,
+				<?= json_encode(_('Rename')) ?>, async () => {
+					const error_title = <?= json_encode(_('Cannot rename folder')) ?>;
+					const target = view.constructor.#join(parent, view.constructor.#validateName(input.value, error_title));
+
+					view.constructor.#checkLength(target, error_title);
+
+					if (target === path) {
+						return;
+					}
+
+					if (this.#tree.hasFolder(target) && !confirm(sprintf(
+							<?= json_encode(_('Folder "%1$s" already exists. Merge "%2$s" into it?')) ?>, target, path))) {
+						throw {title: error_title, messages: [sprintf(<?= json_encode(_('Folder "%1$s" already exists.')) ?>, target)]};
+					}
+
+					await this.#moveFolder(path, target);
+				}
+			);
+		}
+
+		#openMoveFolderDialog(path) {
+			const name = path.split(CHostsTree.SEPARATOR).pop();
+			const parents = this.#tree.getFolderPaths()
+				.filter(folder => folder !== path && !folder.startsWith(path + CHostsTree.SEPARATOR));
+			const [input, datalist] = view.constructor.#textBox('hoststree-move-parent',
+				path.split(CHostsTree.SEPARATOR).slice(0, -1).join(CHostsTree.SEPARATOR), parents
+			);
+			const result = view.constructor.#hint('');
+			const update_result = () => {
+				result.textContent = sprintf(<?= json_encode(_('New path: %1$s')) ?>,
+					view.constructor.#join(view.constructor.#normalizePath(input.value), name)
+				);
+			};
+
+			input.addEventListener('input', update_result);
+			update_result();
+
+			const form = view.constructor.#form(
+				view.constructor.#formRow(<?= json_encode(_('Parent folder')) ?>, [input, datalist,
+					view.constructor.#hint(<?= json_encode(_('Leave empty to move the folder to the top level.')) ?>),
+					result
+				], input.id)
+			);
+
+			this.#openDialog(sprintf(<?= json_encode(_('Move folder "%1$s"')) ?>, path), form,
+				<?= json_encode(_('Move')) ?>, async () => {
+					const error_title = <?= json_encode(_('Cannot move folder')) ?>;
+					const parent = view.constructor.#normalizePath(input.value);
+					const target = view.constructor.#join(parent, name);
+
+					view.constructor.#checkLength(target, error_title);
+
+					if (parent === path || parent.startsWith(path + CHostsTree.SEPARATOR)) {
+						throw {title: error_title, messages: [
+							<?= json_encode(_('A folder cannot be moved into itself or into one of its sub-folders.')) ?>
+						]};
+					}
+
+					if (target === path) {
+						return;
+					}
+
+					await this.#moveFolder(path, target);
+				}
+			);
+		}
+
+		#openMoveHostsDialog() {
+			const hosts = this.#tree.getSelection();
+
+			if (hosts.length == 0) {
+				return;
+			}
+
+			const names = [...new Set(hosts.map(host => host.host_name))].sort((a, b) => a.localeCompare(b));
+			const list = document.createElement('div');
+			list.classList.add('hoststree-dialog-hosts');
+			list.textContent = names.length > 10
+				? sprintf(<?= json_encode(_('%1$s and %2$s more')) ?>, names.slice(0, 10).join(', '), names.length - 10)
+				: names.join(', ');
+
+			const radio = (value, label_text, checked) => {
+				const item = document.createElement('li');
+				const input = document.createElement('input');
+				input.type = 'radio';
+				input.name = 'hoststree_move_destination';
+				input.id = `hoststree-move-destination-${value}`;
+				input.value = value;
+				input.checked = checked;
+
+				const label = document.createElement('label');
+				label.htmlFor = input.id;
+				label.textContent = label_text;
+				item.append(input, label);
+
+				return item;
+			};
+
+			const destination = document.createElement('ul');
+			destination.classList.add(ZBX_STYLE_RADIO_LIST_CONTROL);
+			destination.append(
+				radio('folder', <?= json_encode(_('Folder')) ?>, true),
+				radio('unclassified', <?= json_encode(_('Unclassified')) ?>, false)
+			);
+
+			const [input, datalist] = view.constructor.#textBox('hoststree-move-target', '', this.#tree.getFolderPaths());
+			const unclassified_hint = view.constructor.#hint(sprintf(
+				<?= json_encode(_('Removes the "%1$s" tag of the hosts.')) ?>, this.#tag
+			));
+			const folder_hint = view.constructor.#hint(
+				<?= json_encode(_('Pick a folder or type a new path, e.g. Milano/LAN/Server.')) ?>
+			);
+
+			const update = () => {
+				const to_folder = destination.querySelector('input:checked').value === 'folder';
+
+				input.disabled = !to_folder;
+				folder_hint.hidden = !to_folder;
+				unclassified_hint.hidden = to_folder;
+			};
+
+			destination.addEventListener('change', update);
+			update();
+
+			const form = view.constructor.#form(
+				view.constructor.#formRow(<?= json_encode(_('Hosts')) ?>, list),
+				view.constructor.#formRow(<?= json_encode(_('Move to')) ?>, destination),
+				view.constructor.#formRow(<?= json_encode(_('Folder')) ?>, [input, datalist, folder_hint, unclassified_hint],
+					input.id
+				)
+			);
+
+			this.#openDialog(hosts.length == 1
+				? sprintf(<?= json_encode(_('Move host "%1$s"')) ?>, hosts[0].host_name)
+				: sprintf(<?= json_encode(_('Move %1$s hosts')) ?>, hosts.length),
+				form, <?= json_encode(_('Move')) ?>, async () => {
+					const error_title = <?= json_encode(_('Cannot move hosts')) ?>;
+					let target = CHostsTree.UNCLASSIFIED_PATH;
+
+					if (destination.querySelector('input:checked').value === 'folder') {
+						target = view.constructor.#normalizePath(input.value);
+
+						if (target === '') {
+							throw {title: error_title, messages: [<?= json_encode(_('Enter a folder.')) ?>]};
+						}
+
+						view.constructor.#checkLength(target, error_title);
+					}
+
+					const moves = hosts.filter(host => host.source !== target);
+
+					if (moves.length == 0) {
+						throw {title: error_title, messages: [sprintf(
+							<?= json_encode(_('The selected hosts are already in folder "%1$s".')) ?>,
+							target === CHostsTree.UNCLASSIFIED_PATH ? <?= json_encode(_('Unclassified')) ?> : target
+						)]};
+					}
+
+					await this.#moveHosts(moves, target);
+				}
+			);
+		}
+
+		// Filter.
 
 		#initFilter() {
 			const search = document.getElementById('hoststree-filter-search');
@@ -198,16 +673,15 @@
 				}
 			});
 
-			for (const id of ['hoststree-filter-severity', 'hoststree-filter-status', 'hoststree-filter-maintenance']) {
+			for (const id of Object.values(view.constructor.FILTER_SELECTS)) {
 				document.getElementById(id).addEventListener('change', () => this.#applyFilter());
 			}
 
 			document.querySelector('.js-hoststree-filter-reset').addEventListener('click', () => {
 				search.value = '';
 
-				for (const id of ['hoststree-filter-severity', 'hoststree-filter-status',
-						'hoststree-filter-maintenance']) {
-					document.getElementById(id).value = '-1';
+				for (const [key, id] of Object.entries(view.constructor.FILTER_SELECTS)) {
+					document.getElementById(id).value = String(CHostsTree.FILTER_DEFAULTS[key]);
 				}
 
 				this.#applyFilter();
@@ -216,12 +690,13 @@
 		}
 
 		#readFilter() {
-			return {
-				search: document.getElementById('hoststree-filter-search').value.trim(),
-				severity: Number(document.getElementById('hoststree-filter-severity').value),
-				status: Number(document.getElementById('hoststree-filter-status').value),
-				maintenance: Number(document.getElementById('hoststree-filter-maintenance').value)
-			};
+			const filter = {search: document.getElementById('hoststree-filter-search').value.trim()};
+
+			for (const [key, id] of Object.entries(view.constructor.FILTER_SELECTS)) {
+				filter[key] = Number(document.getElementById(id).value);
+			}
+
+			return filter;
 		}
 
 		#applyFilter() {
@@ -244,13 +719,14 @@
 				filter_search: filter.search,
 				filter_severity: filter.severity,
 				filter_status: filter.status,
-				filter_maintenance: filter.maintenance
+				filter_maintenance: filter.maintenance,
+				filter_acknowledgement: filter.acknowledgement
 			});
 
 			this.#post(action, body).catch(error => this.#showError(error));
 		}
 
-		#updateFilterSummary({shown, total, filtering}) {
+		#updateFilterSummary({shown, total, filtering, modified}) {
 			const summary = document.getElementById('hoststree-filter-summary');
 			const reset = document.querySelector('.js-hoststree-filter-reset');
 
@@ -258,7 +734,7 @@
 				? sprintf(<?= json_encode(_('%1$s of %2$s hosts')) ?>, shown, total)
 				: sprintf(<?= json_encode(_('%1$s hosts')) ?>, total);
 			summary.classList.toggle('is-filtered', filtering);
-			reset.disabled = !filtering;
+			reset.disabled = !modified;
 		}
 
 		#openSettings(trigger_element) {
@@ -328,6 +804,11 @@
 			}
 
 			return data;
+		}
+
+		#showSuccess({title, messages = [], warning = false}) {
+			clearMessages();
+			addMessage(makeMessageBox(warning ? 'warning' : 'good', messages, title));
 		}
 
 		#showError({title, messages = []}) {

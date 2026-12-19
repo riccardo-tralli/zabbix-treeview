@@ -17,7 +17,16 @@ $this->includeJsFile('hoststree.view.js.php');
 $this->enableLayoutModes();
 $web_layout_mode = $this->getLayoutMode();
 
-$controls = (new CList())
+$controls = new CList();
+
+if ($data['editable']['enabled']) {
+	$controls->addItem(
+		(new CSimpleButton(_('New folder')))
+			->addClass('js-hoststree-new-folder')
+	);
+}
+
+$controls
 	->addItem(
 		(new CSimpleButton(_('Expand all')))
 			->addClass(ZBX_STYLE_BTN_ALT)
@@ -72,15 +81,15 @@ $filter_bar = (new CDiv())
 			->setAttribute('aria-label', _('Search hosts or folders'))
 			->setAttribute('autocomplete', 'off')
 	)
-	->addItem([
+	->addItem((new CDiv([
 		new CLabel(_('Minimum severity'), 'label-hoststree-filter-severity'),
 		(new CSelect('filter_severity'))
 			->setId('hoststree-filter-severity')
 			->setFocusableElementId('label-hoststree-filter-severity')
 			->setValue($filter['severity'])
 			->addOptions($severity_options)
-	])
-	->addItem([
+	]))->addClass('hoststree-filter-field'))
+	->addItem((new CDiv([
 		new CLabel(_('Status'), 'label-hoststree-filter-status'),
 		(new CSelect('filter_status'))
 			->setId('hoststree-filter-status')
@@ -91,8 +100,8 @@ $filter_bar = (new CDiv())
 				HOST_STATUS_MONITORED => _('Enabled'),
 				HOST_STATUS_NOT_MONITORED => _('Disabled')
 			]))
-	])
-	->addItem([
+	]))->addClass('hoststree-filter-field'))
+	->addItem((new CDiv([
 		new CLabel(_('Maintenance'), 'label-hoststree-filter-maintenance'),
 		(new CSelect('filter_maintenance'))
 			->setId('hoststree-filter-maintenance')
@@ -103,7 +112,18 @@ $filter_bar = (new CDiv())
 				HOST_MAINTENANCE_STATUS_ON => _('In maintenance'),
 				HOST_MAINTENANCE_STATUS_OFF => _('Not in maintenance')
 			]))
-	])
+	]))->addClass('hoststree-filter-field'))
+	->addItem((new CDiv([
+		new CLabel(_('Problems'), 'label-hoststree-filter-acknowledgement'),
+		(new CSelect('filter_acknowledgement'))
+			->setId('hoststree-filter-acknowledgement')
+			->setFocusableElementId('label-hoststree-filter-acknowledgement')
+			->setValue($filter['acknowledgement'])
+			->addOptions(CSelect::createOptionsFromArray([
+				ZBX_ACK_STATUS_ALL => _('All'),
+				ZBX_ACK_STATUS_UNACK => _('Unacknowledged only')
+			]))
+	]))->addClass('hoststree-filter-field'))
 	->addItem(
 		(new CSimpleButton(_('Reset')))
 			->addClass(ZBX_STYLE_BTN_LINK)
@@ -137,6 +157,34 @@ $filter_bar = (new CDiv())
 							->setAttribute('aria-live', 'polite')
 					)
 			)
+			->addItem(
+				(new CDiv())
+					->setId('hoststree-selection')
+					->addClass('hoststree-selection')
+					->setAttribute('role', 'region')
+					->setAttribute('aria-label', _('Selected hosts'))
+					->setAttribute('hidden', 'hidden')
+					->addItem(
+						(new CSpan())
+							->addClass('hoststree-selection-count')
+							->setAttribute('aria-live', 'polite')
+					)
+					->addItem(
+						(new CSimpleButton(_('Move to').'…'))
+							->addClass(ZBX_STYLE_BTN_ALT)
+							->addClass('js-hoststree-selection-move')
+					)
+					->addItem(
+						(new CSimpleButton(_('Clear selection')))
+							->addClass(ZBX_STYLE_BTN_LINK)
+							->addClass('js-hoststree-selection-clear')
+					)
+					->addItem(
+						(new CSpan(_('Click tiles or press Space on a host name to select, Shift for a range, Esc to clear.')))
+							->addClass(ZBX_STYLE_GREY)
+							->addClass('hoststree-selection-help')
+					)
+			)
 			->addItem((new CDiv())->setId('hoststree'))
 	)
 	->show();
@@ -150,6 +198,7 @@ $filter_bar = (new CDiv())
 		'severities' => $data['severities'],
 		'editable' => $data['editable'],
 		'show_suppressed' => (bool) $data['show_suppressed'],
+		'tag' => $data['tag'],
 		'refresh_interval' => $data['refresh_interval'],
 		'csrf_tokens' => $data['csrf_tokens']
 	]).');

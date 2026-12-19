@@ -15,6 +15,8 @@
 	--hoststree-tile-bg: rgba(128, 128, 128, 0.07);
 	--hoststree-tile-hover: rgba(128, 128, 128, 0.16);
 	--hoststree-border-soft: rgba(128, 128, 128, 0.25);
+	--hoststree-accent: rgb(31, 135, 227);
+	--hoststree-selected-bg: rgba(31, 135, 227, 0.16);
 }
 
 /* ---- Filter bar ------------------------------------------------------------------------------------------------ */
@@ -27,6 +29,12 @@
 	padding-bottom: 10px;
 	margin-bottom: 8px;
 	border-bottom: 1px solid var(--hoststree-border-soft);
+}
+
+.hoststree-filter-field {
+	display: flex;
+	align-items: center;
+	white-space: nowrap;
 }
 
 .hoststree-filter label {
@@ -70,6 +78,32 @@
 
 .hoststree-updated.is-stale {
 	color: var(--severity-color-disaster-bg, #e45959);
+}
+
+/* ---- Selection bar --------------------------------------------------------------------------------------------- */
+
+.hoststree-selection {
+	display: flex;
+	flex-wrap: wrap;
+	align-items: center;
+	gap: 8px 12px;
+	margin-bottom: 8px;
+	padding: 6px 10px;
+	border: 1px solid var(--hoststree-accent);
+	border-radius: 3px;
+	background-color: var(--hoststree-selected-bg);
+}
+
+.hoststree-selection[hidden] {
+	display: none;
+}
+
+.hoststree-selection-count {
+	font-weight: bold;
+}
+
+.hoststree-selection-help {
+	margin-left: auto;
 }
 
 /* ---- Tree structure and dashed connector lines ------------------------------------------------------------------ */
@@ -204,6 +238,33 @@
 	white-space: nowrap;
 }
 
+.hoststree-folder.is-empty > .hoststree-row .hoststree-folder-name {
+	font-weight: normal;
+	font-style: italic;
+	opacity: 0.75;
+}
+
+/* Folder menu button: shown on hover or keyboard focus of the row, always reachable with Tab. */
+.hoststree .hoststree-folder-menu {
+	flex: none;
+	min-width: 0;
+	min-height: 0;
+	margin-left: 2px;
+	opacity: 0;
+}
+
+.hoststree-row:hover .hoststree-folder-menu,
+.hoststree-row:focus-within .hoststree-folder-menu,
+.hoststree-folder-menu[aria-expanded="true"] {
+	opacity: 1;
+}
+
+@media (hover: none) {
+	.hoststree .hoststree-folder-menu {
+		opacity: 1;
+	}
+}
+
 /* ---- Host tiles ------------------------------------------------------------------------------------------------- */
 
 .hoststree-tiles {
@@ -255,6 +316,33 @@
 
 .hoststree-host.is-draggable {
 	cursor: grab;
+	user-select: none;
+}
+
+.hoststree-host.is-selected {
+	border-color: var(--hoststree-accent);
+	background-color: var(--hoststree-selected-bg);
+	box-shadow: inset 0 0 0 1px var(--hoststree-accent);
+}
+
+.hoststree-row.is-draggable {
+	cursor: grab;
+}
+
+.hoststree-folder.is-drag-source > .hoststree-row {
+	opacity: 0.4;
+}
+
+.hoststree-drag-image {
+	position: fixed;
+	top: -100px;
+	left: 0;
+	padding: 4px 10px;
+	border-radius: 3px;
+	background-color: rgb(31, 135, 227); /* appended to <body>, outside the wrapper variables */
+	color: #fff;
+	font-weight: bold;
+	white-space: nowrap;
 }
 
 .hoststree-host.is-drag-source {
@@ -309,4 +397,21 @@
 
 .hoststree-empty {
 	padding: 20px 0;
+}
+
+/* ---- Dialogs ---------------------------------------------------------------------------------------------------- */
+
+.hoststree-dialog .hoststree-dialog-hint {
+	display: block;
+	margin-top: 4px;
+}
+
+.hoststree-dialog .hoststree-dialog-hint[hidden] {
+	display: none;
+}
+
+.hoststree-dialog-hosts {
+	max-height: 80px;
+	overflow: auto;
+	word-break: break-word;
 }
