@@ -718,6 +718,233 @@ async function filtersReadOnly(browser) {
 	await context.close();
 }
 
+// ---------------------------------------------------------------------------------------------------------------------
+
+const SEED_PY = new URL('../scripts/seed.py', import.meta.url).pathname;
+
+function reseed() {
+	execFileSync('python3', [SEED_PY], {stdio: 'pipe'});
+}
+
+async function hostTags(token, name) {
+	const [host] = await api('host.get', {output: ['hostid'], selectTags: ['tag', 'value'], filter: {host: name}}, token);
+	return host.tags.map(t => `${t.tag}=${t.value}`).sort();
+}
+
+function tileOf(page, name) {
+	return page.locator('.hoststree-host', {has: page.locator('.hoststree-host-name', {hasText: new RegExp(`^${name}$`)})})
+		.first();
+}
+
+/** Collapse everything, then open only the given folder paths (keeps source and target on screen). */
+async function showOnly(page, ...paths) {
+	await page.click('.js-hoststree-collapse-all');
+
+	for (const path of paths) {
+		if (path === '/') {
+			await folder(page, '/').locator(':scope > .hoststree-row .hoststree-toggle').click();
+		}
+		else {
+			await expandPath(page, path);
+		}
+	}
+}
+
+async function drag(page, host, target_path) {
+	await page.locator('.msg-good, .msg-bad').evaluateAll(boxes => boxes.forEach(box => box.remove()));
+	await tileOf(page, host).dragTo(folder(page, target_path).locator(':scope > .hoststree-row .hoststree-folder-name'));
+	await page.waitForSelector('.msg-good, .msg-bad', {timeout: 10000});
+	const message = await page.locator('.msg-good, .msg-bad').first().innerText();
+	// Wait for the refresh that follows every move.
+	await page.waitForFunction(() => !document.querySelector('.hoststree-host.is-moving'));
+	await page.waitForTimeout(500);
+
+	return message;
+}
+
+async function postMove(page, fields) {
+	return page.evaluate(async fields => {
+		const csrf = document.documentElement.innerHTML.match(/"hoststree\.host\.move":"(\w+)"/)?.[1];
+		const body = new URLSearchParams(fields.csrf === false ? fields.data : {_csrf_token: csrf, ...fields.data});
+		return (await fetch('zabbix.php?action=hoststree.host.move', {method: 'POST', body})).json();
+	}, fields);
+}
+
+async function phase3(browser) {
+	console.log('\nPhase 3 – drag & drop (Admin)');
+
+	reseed();
+	const token = await apiLogin(USERS.admin);
+
+	const {context, page, errors} = await newSession(browser, USERS.admin);
+	await openTree(page);
+
+	if (await page.locator('.js-hoststree-filter-reset').isEnabled()) {
+		await page.click('.js-hoststree-filter-reset');
+	}
+
+	await page.click('.js-hoststree-expand-all');
+
+	check('Super admin: every host tile is draggable',
+		await page.locator('.hoststree-host:not([draggable="true"])').count() === 0);
+
+	// Screenshot in the middle of a drag: dragged tile faded, target folder highlighted.
+	if (SCREENSHOTS) {
+		await showOnly(page, 'Milano/LAN/Server', 'Roma/LAN');
+		const data_transfer = await page.evaluateHandle(() => new DataTransfer());
+		await tileOf(page, 'mi-srv-04').dispatchEvent('dragstart', {dataTransfer: data_transfer});
+		await folder(page, 'Roma/LAN/Switch').locator(':scope > .hoststree-row .hoststree-folder-name')
+			.dispatchEvent('dragover', {dataTransfer: data_transfer});
+		check('drop target is highlighted while dragging',
+			await folder(page, 'Roma/LAN/Switch').evaluate(el => el.classList.contains('is-drop-target')));
+		await shot(page, 'drag-and-drop');
+		await tileOf(page, 'mi-srv-04').dispatchEvent('dragend');
+		await page.click('.js-hoststree-expand-all');
+	}
+
+	let message = await drag(page, 'mi-srv-04', 'Roma/LAN/Switch');
+	check('drop on another folder moves the host (success message)',
+		message.includes('Host "mi-srv-04" moved to "Roma/LAN/Switch".'), message);
+	check('host.update changed only the folder tag, other tags kept',
+		JSON.stringify(await hostTags(token, 'mi-srv-04')) === '["env=test","tree=Roma/LAN/Switch"]',
+		JSON.stringify(await hostTags(token, 'mi-srv-04')));
+	check('tree shows the host in the new folder',
+		(await hostNamesIn(page, 'Roma/LAN/Switch')).includes('mi-srv-04')
+			&& !(await hostNamesIn(page, 'Milano/LAN/Server')).includes('mi-srv-04'));
+	check('counts follow the move (Milano 10, Roma 10)',
+		(await folder(page, 'Milano').locator(':scope > .hoststree-row .hoststree-count').innerText()) === '(10)'
+			&& (await folder(page, 'Roma').locator(':scope > .hoststree-row .hoststree-count').innerText()) === '(10)');
+
+	await showOnly(page, 'Roma/LAN/Switch');
+	message = await drag(page, 'rm-sw-02', '/');
+	check('drop on Unclassified removes the folder tag', message.includes('moved to "Unclassified"')
+		&& !(await hostTags(token, 'rm-sw-02')).some(t => t.startsWith('tree=')), message);
+
+	await showOnly(page, '/', 'Torino/LAN');
+	message = await drag(page, 'new-device-01', 'Torino/LAN/Server');
+	check('drop from Unclassified adds the folder tag',
+		JSON.stringify(await hostTags(token, 'new-device-01')) === '["tree=Torino/LAN/Server"]', message);
+
+	// Dropping on the folder the host comes from does nothing.
+	const requests = [];
+	const on_request = request => request.url().includes('hoststree.host.move') && requests.push(1);
+	page.on('request', on_request);
+	await page.locator('.msg-good, .msg-bad').evaluateAll(boxes => boxes.forEach(box => box.remove()));
+	await showOnly(page, 'Milano/LAN/Server');
+	await tileOf(page, 'mi-srv-01').dragTo(folder(page, 'Milano/LAN/Server').locator(':scope > .hoststree-row .hoststree-folder-name'));
+	await page.waitForTimeout(800);
+	check('drop on the source folder sends no request', requests.length === 0);
+	page.off('request', on_request);
+
+	// Refresh is paused while dragging.
+	const refreshes = [];
+	const on_refresh = request => request.url().includes('hoststree.view.refresh') && refreshes.push(1);
+	page.on('request', on_refresh);
+	await tileOf(page, 'mi-srv-01').dispatchEvent('dragstart', {dataTransfer: await page.evaluateHandle(() => new DataTransfer())});
+	await page.evaluate(() => view.refresh());
+	await page.waitForTimeout(500);
+	const paused = refreshes.length === 0;
+	await tileOf(page, 'mi-srv-01').dispatchEvent('dragend');
+	check('no refresh while a host is being dragged', paused);
+	page.off('request', on_refresh);
+
+	// Conflict: the host was moved by someone else after the page was loaded.
+	const [srv03] = await api('host.get', {output: ['hostid'], filter: {host: 'mi-srv-03'}}, token);
+	await api('host.update', {hostid: srv03.hostid, tags: [{tag: 'tree', value: 'Napoli/LAN/Server'}]}, token);
+	await showOnly(page, 'Milano/LAN/Server', 'Roma/DMZ');
+	message = await drag(page, 'mi-srv-03', 'Roma/DMZ/Web');
+	check('stale move is refused with a clear message',
+		message.includes('is no longer in folder "Milano/LAN/Server"'), message);
+	await expandPath(page, 'Napoli/LAN/Server');
+	check('after the conflict the tree shows the current state',
+		(await hostNamesIn(page, 'Napoli/LAN/Server')).includes('mi-srv-03'));
+	check('the conflicting move did not change the host',
+		JSON.stringify(await hostTags(token, 'mi-srv-03')) === '["tree=Napoli/LAN/Server"]');
+
+	// Server-side validation.
+	const [srv01] = await api('host.get', {output: ['hostid'], filter: {host: 'mi-srv-01'}}, token);
+	let response = await postMove(page, {data: {hostid: srv01.hostid, source: 'Milano/LAN/Server', target: 'Roma//DMZ'}});
+	check('invalid target path is rejected', response.error?.messages?.[0] === 'Invalid host or folder.',
+		JSON.stringify(response));
+	response = await postMove(page, {data: {hostid: srv01.hostid, source: 'Milano/LAN/Server', target: 'Milano/LAN/Server'}});
+	check('same source and target is rejected', response.error?.messages?.[0]?.includes('is already in folder'),
+		JSON.stringify(response));
+	response = await postMove(page, {data: {hostid: '999999', source: '/', target: 'Roma'}});
+	check('unknown host is rejected',
+		response.error?.messages?.[0] === 'No permissions to referred object or it does not exist!', JSON.stringify(response));
+	response = await postMove(page, {csrf: false,
+		data: {hostid: srv01.hostid, source: 'Milano/LAN/Server', target: 'Roma'}});
+	check('move without CSRF token is rejected', response.error?.title === 'Access denied');
+	check('rejected requests did not change the host',
+		JSON.stringify(await hostTags(token, 'mi-srv-01')) === '["env=prod","tree=Milano/LAN/Server"]');
+
+	check('no JavaScript errors', errors.length === 0, errors.join('\n       '));
+	await context.close();
+}
+
+async function phase3Operator(browser) {
+	console.log('\nPhase 3 – partial write permissions (operator)');
+
+	reseed();
+	const token = await apiLogin(USERS.admin);
+	const operator_token = await apiLogin(USERS.operator);
+	const editable = new Set((await api('host.get', {output: ['name'], editable: true}, operator_token)).map(h => h.name));
+
+	const {context, page, errors} = await newSession(browser, USERS.operator);
+	await openTree(page);
+	await page.click('.js-hoststree-expand-all');
+
+	const tiles = await page.locator('.hoststree-host').evaluateAll(els => els.map(el => [
+		el.querySelector('.hoststree-host-name').textContent, el.getAttribute('draggable') === 'true'
+	]));
+	const wrong = tiles.filter(([name, draggable]) => draggable !== editable.has(name));
+	check('only hosts with write permission are draggable (Milano/Roma/Unclassified yes, Torino/Napoli no)',
+		wrong.length === 0 && tiles.some(([, d]) => d) && tiles.some(([, d]) => !d), JSON.stringify(wrong));
+
+	await showOnly(page, 'Roma/DMZ/Web', 'Milano/DMZ');
+	const message = await drag(page, 'rm-web-03', 'Milano/DMZ/Web');
+	check('operator can move a host they may write', message.includes('moved to "Milano/DMZ/Web"')
+		&& (await hostTags(token, 'rm-web-03')).includes('tree=Milano/DMZ/Web'), message);
+
+	const [to_srv] = await api('host.get', {output: ['hostid'], filter: {host: 'to-srv-01'}}, token);
+	const response = await postMove(page, {data: {hostid: to_srv.hostid, source: 'Torino/LAN/Server', target: 'Roma'}});
+	check('forced move of a read-only host is refused with a clear message',
+		response.error?.messages?.[0] === 'You do not have permission to change host "to-srv-01".', JSON.stringify(response));
+	check('read-only host was not changed',
+		JSON.stringify(await hostTags(token, 'to-srv-01')) === '["tree=Torino/LAN/Server"]');
+
+	check('no JavaScript errors', errors.length === 0, errors.join('\n       '));
+	await context.close();
+}
+
+async function phase3ReadOnly(browser) {
+	console.log('\nPhase 3 – read-only user (viewer)');
+
+	const token = await apiLogin(USERS.admin);
+	const {context, page, errors} = await newSession(browser, USERS.viewer);
+	await openTree(page);
+	await page.click('.js-hoststree-expand-all');
+
+	check('viewer: no host tile is draggable', await page.locator('.hoststree-host[draggable="true"]').count() === 0);
+
+	await showOnly(page, 'Milano/LAN/Server');
+	await tileOf(page, 'mi-srv-01').dragTo(folder(page, 'Roma').locator(':scope > .hoststree-row .hoststree-folder-name'));
+	await page.waitForTimeout(800);
+	check('viewer: dragging does nothing', await page.locator('.msg-good, .msg-bad').count() === 0
+		&& JSON.stringify(await hostTags(token, 'mi-srv-01')) === '["env=prod","tree=Milano/LAN/Server"]');
+
+	const [srv01] = await api('host.get', {output: ['hostid'], filter: {host: 'mi-srv-01'}}, token);
+	const response = await postMove(page, {data: {hostid: srv01.hostid, source: 'Milano/LAN/Server', target: 'Roma'}});
+	check('viewer: forced move request is denied', response.error?.title === 'Access denied', JSON.stringify(response));
+	check('viewer: host was not changed',
+		JSON.stringify(await hostTags(token, 'mi-srv-01')) === '["env=prod","tree=Milano/LAN/Server"]');
+
+	check('no JavaScript errors', errors.length === 0, errors.join('\n       '));
+	await context.close();
+
+	reseed();
+}
+
 function phpLog() {
 	console.log('\nPHP / web server log');
 
@@ -738,6 +965,9 @@ function phpLog() {
 
 // ---------------------------------------------------------------------------------------------------------------------
 
+// Start from the seeded tree (a previous run or manual test may have moved hosts).
+reseed();
+
 const browser = await chromium.launch();
 
 try {
@@ -747,6 +977,9 @@ try {
 	await phase2ReadOnly(browser);
 	await filters(browser);
 	await filtersReadOnly(browser);
+	await phase3(browser);
+	await phase3Operator(browser);
+	await phase3ReadOnly(browser);
 }
 finally {
 	await browser.close();
