@@ -1,0 +1,12 @@
+{
+	"name": "hoststree-tests",
+	"private": true,
+	"type": "module",
+	"description": "Headless browser checks for the Hosts tree Zabbix module",
+	"scripts": {
+		"e2e": "node e2e.mjs"
+	},
+	"devDependencies": {
+		"playwright": "^1.66.1"
+	}
+}
