@@ -7,6 +7,7 @@ a host tag (default `tree`, path separator `/`). All UI text, code and commits a
 
 - [x] Phase 1 – read-only tree (menu, tag tree, Unclassified, profile state, host menu)
 - [x] Phase 2 – severity badges, disabled/maintenance, AJAX refresh, settings dialog
+- [x] Extra – search and filters (client-side, saved in the profile)
 - [ ] Phase 3 – drag & drop (host.update of the tag)
 
 ## Repository layout
@@ -16,6 +17,7 @@ module/                 the Zabbix module (mounted as /usr/share/zabbix/modules/
   manifest.json         id hoststree, namespace HostsTree, actions, config defaults
   Module.php            menu entry, config getters (tag, refresh interval, show suppressed)
   actions/              HostsTreeView (page), HostsTreeViewRefresh (JSON, GET), HostsTreeStateUpdate (profile),
+                        HostsTreeFilterUpdate (profile),
                         HostsTreeSettingsEdit/Update (popup, Super admin, module.update via setConfig)
   includes/             TreeBuilder, ProblemAggregator (pure, unit-tested), HostsTreeData (API), TreeState (CProfile)
   views/                hoststree.view.php + js/*.js.php (inlined: CHostsTree component, page `view`)
@@ -104,7 +106,18 @@ The e2e suite raises/resolves problems itself and resets the module config to `{
 - Module config: DB `module.config` **replaces** manifest `config` entirely (empty `{}` after module.create),
   so every getter in Module.php must keep its own default.
 - Profile: `web.hoststree.expanded` (array of paths, PROFILE_TYPE_STR) + `web.hoststree.expanded.saved`
-  (int flag; absent → top-level folders expanded by default).
+  (int flag; absent → top-level folders expanded by default), `web.hoststree.filter.*` (see Filters).
+
+## Filters
+
+- Client-side only (`CHostsTree.setFilter` → `#filterFolder` prunes a copy of the tree); refresh stays 2 API calls.
+- Search matches host names and folder labels; a folder match includes its whole subtree (still subject to the
+  severity/status/maintenance filters). Severity filter = monitored hosts with worst severity ≥ value.
+- While filtering: all folders open, user closes go to `#filter_collapsed` (reset on filter change), no
+  `hoststree:toggle` → saved expanded state untouched. Badges/counts are computed on the filtered tree;
+  counts show `filtered/total` using `#total_counts` from the full tree.
+- Profile: `web.hoststree.filter.{search,severity,status,maintenance}`; default values are deleted, not stored.
+- `hoststree:render` event carries `{shown, total, filtering}` for the summary and the Reset button state.
 
 ## UI notes
 

@@ -23,6 +23,17 @@ Hosts without the tag are grouped under **Unclassified**.
 - **AJAX refresh**: hosts and problems are reloaded periodically with a single request (one `host.get` and one
   `problem.get` on the server) without losing the expanded folders. Polling pauses in background tabs and resumes
   when the tab is visible again; failures are reported with a clear message and the "Updated" time turns red.
+- **Search and filters** above the tree:
+  - search by host name or folder name (case-insensitive, matches highlighted); a matching folder shows all
+    the hosts inside it;
+  - minimum severity, status (enabled/disabled) and maintenance filters;
+  - folders containing results open automatically, counts show `matching/total`, the summary shows
+    "N of M hosts"; folders closed while filtering do not change your saved tree; **Reset** or <kbd>Esc</kbd>
+    in the search box clears it;
+  - filtering runs in the browser on the loaded data (no extra API calls) and the filter is saved in your
+    user profile.
+
+  ![Search](docs/screenshots/filter-search.png)
 - Expanded/collapsed folders are saved in the user profile, so the tree reopens the way you left it.
   Until you change anything, top-level folders are expanded.
 - **Expand all** / **Collapse all**, kiosk mode.
