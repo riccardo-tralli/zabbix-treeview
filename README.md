@@ -86,7 +86,9 @@ Hosts without the tag are grouped under **Unclassified**.
 | Zabbix | Status |
 |---|---|
 | 8.0.x | Supported (developed and tested on 8.0.0, PHP 8.5, PostgreSQL 16) |
-| 7.x and older | Not supported (manifest v2 and 8.0 frontend APIs) |
+| 7.0 LTS | Supported (the full end-to-end suite passes on 7.0.32) |
+| 7.2, 7.4 | Not tested |
+| 6.x and older | Not supported (the page uses 7.0+ frontend components and icons) |
 
 ## Installation
 
@@ -185,6 +187,15 @@ Benchmark on a large installation:
 python3 scripts/perf.py create       # 10 000 hosts in "Perf hosts", 1 000 problems
 cd tests && node perf.mjs
 python3 scripts/perf.py clean && python3 scripts/seed.py
+```
+
+Zabbix 7.0 LTS stack, next to the 8.0 one (frontend on http://localhost:8081):
+
+```sh
+docker compose -f docker-compose.70.yml up -d
+export ZBX_URL=http://localhost:8081/api_jsonrpc.php
+python3 scripts/seed.py && python3 scripts/enable-module.py
+cd tests && ZBX_BASE=http://localhost:8081 ZBX_WEB_CONTAINER=zbx70-web ZBX_SERVER_CONTAINER=zbx70-server node e2e.mjs
 ```
 
 See [CLAUDE.md](CLAUDE.md) for architecture notes and conventions.

@@ -1,7 +1,7 @@
 # CLAUDE.md
 
-Zabbix 8.0 frontend module **Hosts tree** (`Monitoring → Hosts tree`): shows hosts as a tree built from
-a host tag (default `tree`, path separator `/`). All UI text, code and commits are in English.
+Zabbix 8.0 frontend module **Hosts tree** (`Monitoring → Hosts tree`), also compatible with 7.0 LTS: shows hosts
+as a tree built from a host tag (default `tree`, path separator `/`). All UI text, code and commits are in English.
 
 ## Status
 
@@ -10,6 +10,7 @@ a host tag (default `tree`, path separator `/`). All UI text, code and commits a
 - [x] Extra – search and filters (client-side, saved in the profile)
 - [x] Phase 3 – drag & drop (host.update of the tag), CSRF, validation, write permission only
 - [x] Extra – multi-select move, folder menu (create/rename/move/delete, links), keyboard move, acknowledgement
+- [x] Extra – benchmark on 10k hosts (refresh via trigger.get), Zabbix 7.0 LTS compatibility (e2e green on 7.0.32)
 
 ## Repository layout
 
@@ -41,6 +42,7 @@ docs/screenshots/       README screenshots (`node tests/e2e.mjs --screenshots`)
 | API | http://localhost:8080/api_jsonrpc.php |
 | Containers | `zbx-db`, `zbx-server`, `zbx-web` (OrbStack, compose project `zbx-treeview`) |
 | Images | `zabbix/zabbix-{server,web-nginx}-pgsql:8.0-alpine-latest` (8.0.0), `postgres:16-alpine` |
+| 7.0 LTS stack | `docker-compose.70.yml`: http://localhost:8081, containers `zbx70-db`, `zbx70-server`, `zbx70-web` (7.0.32) |
 
 ```sh
 docker compose up -d            # start
@@ -53,7 +55,12 @@ docker exec zbx-server zabbix_sender -z 127.0.0.1 -s <host> -k <key> -o <value>
 The module folder is mounted read-only; PHP/JS/CSS edits are live, no restart needed.
 Never modify Zabbix files outside `module/`.
 
-Reference sources: `git -C .ref/zabbix pull` (sparse checkout of `ui/` from branch `release/8.0`).
+7.0 stack: `docker compose -f docker-compose.70.yml up -d`; scripts take `ZBX_URL=http://localhost:8081/api_jsonrpc.php`,
+the e2e suite also `ZBX_BASE`, `ZBX_WEB_CONTAINER=zbx70-web`, `ZBX_SERVER_CONTAINER=zbx70-server` (see the compose
+file header). Run the e2e suite on both stacks before committing UI changes.
+
+Reference sources: `git -C .ref/zabbix pull` (sparse checkout of `ui/` from branch `release/8.0`; it is newer than
+the 8.0.0 image: check what the running image really has), `.ref/zabbix70` (branch `release/7.0`).
 If `.ref/` is missing: `git clone --depth 1 --filter=blob:none --sparse --branch release/8.0
 https://git.zabbix.com/scm/zbx/zabbix.git .ref/zabbix && git -C .ref/zabbix sparse-checkout set ui`.
 
@@ -96,8 +103,20 @@ The e2e suite raises/resolves problems itself and resets the module config to `{
   (handled globally in `js/init.js`).
 - Severity colours: CSS variables `--severity-color-{na,info,warning,average,high,disaster}-bg`
   (respect Administration → General custom colours).
-- `problem.get` has no `selectHosts`; map problem `objectid` (triggerid) → host via
-  `host.get` with `selectTriggers: ['triggerid']`.
+- `problem.get` has no `selectHosts`; map problem `objectid` (triggerid) → host via `trigger.get` with
+  `selectHosts` on the problem triggers only (see Data model).
+
+### 7.0 vs 8.0 differences handled by the module
+
+- Global JS constants differ between versions (7.0 lacks `ZBX_STYLE_LINK_ACTION`, `ZBX_STYLE_GREY`,
+  `HOST_STATUS_MONITORED`, ...; 8.0.0 lacks `HOST_MAINTENANCE_STATUS_OFF`): module JS uses CSS class strings and
+  `<?= PHP_CONSTANT ?>` instead.
+- Hint boxes: 8.0 reads `data-hintbox-html`, 7.0 `data-hintbox-contents` (hover and static): `CHostsTree.#setHint`
+  sets both.
+- `overlayDialogue(properties, options)` in 8.0, `overlayDialogue(params, trigger_element)` in 7.0: pass
+  `element: trigger_element` in the properties too.
+- Everything else used (manifest v2, CCsrfTokenHelper, CHtmlPage, menu API, menuPopup, PopUp, API calls and
+  fields) is the same.
 
 ## Data model
 
