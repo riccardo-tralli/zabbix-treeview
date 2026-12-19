@@ -6,7 +6,7 @@ a host tag (default `tree`, path separator `/`). All UI text, code and commits a
 ## Status
 
 - [x] Phase 1 – read-only tree (menu, tag tree, Unclassified, profile state, host menu)
-- [x] Phase 2 – severity colours, badges, disabled/maintenance, AJAX refresh, settings dialog
+- [x] Phase 2 – severity badges, disabled/maintenance, AJAX refresh, settings dialog
 - [ ] Phase 3 – drag & drop (host.update of the tag)
 
 ## Repository layout
@@ -108,9 +108,10 @@ The e2e suite raises/resolves problems itself and resets the module config to `{
 
 ## UI notes
 
-- Severity colours: Zabbix global classes `na-bg … disaster-bg` (from `CSeverityHelper::getStyle`) on tiles and
-  folder names; badges use `problem-icon-list-item status-*-bg`. Selectors more specific than those classes
-  (e.g. `:hover`) must exclude `.hoststree-has-problems`, or they override the colour.
+- Severity is shown **only by badges** (user decision: coloured folders/tiles were too noisy). Badge = Zabbix
+  `.problem-icon-link` wrapper + `.problem-icon-list-item.status-*-bg` segments: joined, white text, outer radius.
+  Do not restyle them (no colour/border/gap overrides) so they match Monitoring → Hosts. `data-severity`
+  on folders/tiles keeps the worst severity for tests and future use.
 - Hints: `data-hintbox`, `data-hintbox-static`, `data-hintbox-html|contents`; `hintBox.deleteAll()` on re-render.
 - Settings dialog: `PopUp('hoststree.settings.edit', {}, {dialogueid: 'hoststree-settings'})`; the overlay turns
   Enter into a click on the `isSubmit` button, so do not add a form submit listener.

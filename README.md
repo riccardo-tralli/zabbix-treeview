@@ -13,11 +13,10 @@ Hosts without the tag are grouped under **Unclassified**.
 - Real tree layout: square **+ / −** expanders and dashed connector lines show the hierarchy; the hosts of a
   folder are shown as tiles side by side, above its sub-folders.
 - Folders sorted naturally (case-insensitive); each folder shows the number of hosts below it.
-- **Problem colours**: every host tile and folder takes the colour of the worst active problem; folders inherit
-  the worst severity found anywhere below them. Colours and severity names follow Administration → General →
-  Trigger displaying options.
-- **Badges** with the number of problems per severity on folders and hosts (hover for severity names; on a host,
-  click to open Monitoring → Problems filtered by that host).
+- **Problem badges** on folders and hosts, in the same style as Monitoring → Hosts: one badge split into coloured
+  segments with the number of active problems per severity, worst first. A folder's badge sums all hosts below
+  it (each host counted once). Hover for severity names; on a host, click to open Monitoring → Problems filtered
+  by that host. Colours and names follow Administration → General → Trigger displaying options.
 - Disabled hosts are greyed out (dashed tile, their problems are not counted); hosts in maintenance show the
   wrench icon. Problems suppressed by maintenance are not counted unless enabled in the settings.
 - **AJAX refresh**: hosts and problems are reloaded periodically with a single request (one `host.get` and one
